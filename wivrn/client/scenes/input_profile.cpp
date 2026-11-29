@@ -513,16 +513,6 @@ void input_profile::apply(
         bool hide_right_ray,
         std::span<glm::mat4> world_to_window)
 {
-	// Debug: /home/steamos/ctrl-test puts both controllers in front of the
-	// view at fixed poses, so the models and the battery strips can be checked
-	// without holding them (and while the headset lies still).
-	const bool test_mode = std::filesystem::exists("/home/steamos/ctrl-test");
-	std::optional<std::pair<glm::vec3, glm::quat>> test_view;
-	if (test_mode)
-	{
-		test_view = application::locate_controller(application::space(xr::spaces::view), world_space, predicted_display_time);
-	}
-
 	for (auto && [entity, node, space]: scene.view<components::node, components::bound_space>().each())
 	{
 		if ((space.space == xr::spaces::grip_left and hide_left_controller) or
@@ -531,30 +521,8 @@ void input_profile::apply(
 		    (space.space == xr::spaces::aim_right and hide_right_ray))
 		{
 			node.visible = false;
-			continue;
 		}
-
-		std::optional<std::pair<glm::vec3, glm::quat>> location;
-
-		if (test_view and (space.space == xr::spaces::grip_left or space.space == xr::spaces::grip_right))
-		{
-			const bool left = space.space == xr::spaces::grip_left;
-			const glm::quat rotation = test_view->second * glm::angleAxis(glm::radians(90.f), glm::vec3(1, 0, 0));
-			const glm::vec3 at = test_view->first +
-			                     glm::mat3_cast(test_view->second) *
-			                             glm::vec3(left ? -0.16f : 0.16f, -0.02f, -0.38f);
-			location = std::make_pair(at, rotation);
-		}
-		else if (test_view and (space.space == xr::spaces::aim_left or space.space == xr::spaces::aim_right))
-		{
-			// Only the models are interesting; hide the laser rays.
-			node.visible = false;
-			continue;
-		}
-		if (not location)
-			location = application::locate_controller(application::space(space.space), world_space, predicted_display_time + space.Δt);
-
-		if (location)
+		else if (auto location = application::locate_controller(application::space(space.space), world_space, predicted_display_time + space.Δt); location)
 		{
 			node.visible = true;
 

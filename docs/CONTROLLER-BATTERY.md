@@ -126,15 +126,6 @@ empty. The driver now sets
 No pairing support was missing: the PICO 4 controllers pair over the station
 radio exactly as before.
 
-## Inspecting without holding the controllers
-
-With `/home/steamos/ctrl-test` present, the client places both models at fixed
-poses in front of the current view (0.38 m forward, 0.02 m down, ±0.16 m to
-the sides, rotated 90° about X so the handle points down and the button face
-towards the user) and hides the rays. Removing the file returns them to live
-tracking. This is how the strip position was checked while the headset lay
-still: a shell screenshot showed both strips seated on the bottom bevel.
-
 ## Verified
 
 - With the flag fix: `Controller battery: left 40%, right 100%` in the shell
