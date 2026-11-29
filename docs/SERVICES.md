@@ -103,7 +103,11 @@ insensitive) and accepts both the v2 `_songName`-style keys and the v4
   `audio/ogg` and HTTP Range support (Beat Saber `.egg` files are Ogg Vorbis);
 - `_previewStartTime` / `_previewDuration`, used by the Preview button;
 - `_difficultyBeatmapSets` / `difficultyBeatmapSets`, flattened into
-  characteristic + difficulty chips.
+  characteristic + difficulty chips. The chips use Beat Saber's difficulty
+  colours: Easy green, Normal blue, Hard orange, Expert red, Expert+ purple,
+  with a neutral grey for custom names. `ExpertPlus`, `Expert Plus`,
+  `expert_plus` and `Expert+` all match the same difficulty and are shown as
+  **Expert+**.
 
 Duration comes from the Info.dat when present, otherwise from the Ogg granule
 position, a WAV header, or `ffprobe` as a fallback.
