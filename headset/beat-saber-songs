@@ -572,7 +572,17 @@ def import_zip(data, playlist, archive_name):
 
         for root in roots:
             prefix = root + "/" if root else ""
-            files = [(info, name) for info, name in members if name.startswith(prefix)] if prefix else members
+            if prefix:
+                files = [(info, name) for info, name in members if name.startswith(prefix)]
+            else:
+                # A flat song at the archive root must not also absorb the
+                # files of the nested songs in the same archive.
+                nested = [other + "/" for other in roots if other]
+                files = [
+                    (info, name)
+                    for info, name in members
+                    if not any(name.startswith(other) for other in nested)
+                ]
             files = [(info, name[len(prefix) :]) for info, name in files]
             if not any(posixpath.basename(name).lower() == "info.dat" for _, name in files):
                 continue
