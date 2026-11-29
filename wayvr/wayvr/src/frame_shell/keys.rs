@@ -1,10 +1,37 @@
 //! The headset's buttons (power, volume), power actions and battery warnings
 
 use super::*;
+use crate::backend::input::TrackedDeviceRole;
 
 /// Last battery check, and the lowest warning level shown since the headset was last on the charger
 pub(crate) static BATTERY_WARNING: Mutex<(Option<std::time::Instant>, Option<u32>)> =
     Mutex::new((None, None));
+
+/// The controllers' last charge sent to the client, in percent (-1 unknown).
+static CONTROLLER_BATTERY: Mutex<(i32, i32)> = Mutex::new((-2, -2));
+
+/// Tells the WiVRn client the controllers' charge: it draws the strips on their models.
+fn sync_controller_battery(app: &AppState) {    let level = |role: TrackedDeviceRole| {
+        app.input_state
+            .devices
+            .iter()
+            .find(|device| device.role == role)
+            .and_then(|device| device.soc)
+            .map_or(-1, |soc| (soc * 100.0).round().clamp(0.0, 100.0) as i32)
+    };
+    let left = level(TrackedDeviceRole::LeftHand);
+    let right = level(TrackedDeviceRole::RightHand);
+    let mut sent = CONTROLLER_BATTERY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *sent == (left, right) {
+        return;
+    }
+    *sent = (left, right);
+    drop(sent);
+    log::info!("Controller battery: left {left}%, right {right}%");
+    super::pcs::send_command(&format!("controller_battery {left} {right}"));
+}
 
 /// Every 5 s: keeps the performance mode applied, and warns once each at 10, 5 and 1 % on battery (only the lowest
 /// level crossed since the last check)
@@ -17,6 +44,7 @@ pub fn check_battery(app: &mut AppState) {
         return;
     }
     *checked = Some(std::time::Instant::now());
+    sync_controller_battery(app);
     if let Err(error) = wlx_common::frame_power::enforce_performance_mode() {
         log::warn!("Performance mode: {error:?}");
     }

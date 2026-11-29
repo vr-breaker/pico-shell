@@ -20,8 +20,8 @@ use wgui::{
     widget::EventResult,
 };
 use wlx_common::{
-    dash_interface::{self, ConfigChangeKind, DashBackendTask, DashInterface, DashPlayspaceTask},
     connections::{ConnectionsCommand, ConnectionsState},
+    dash_interface::{self, ConfigChangeKind, DashBackendTask, DashInterface, DashPlayspaceTask},
     locale::WayVRLangProvider,
     overlays::{BackendAttrib, BackendAttribValue},
 };
@@ -733,7 +733,12 @@ impl DashInterface<AppState> for DashInterfaceLive {
     }
 
     #[cfg(feature = "openxr")]
-    fn monado_client_terminate(&mut self, app: &mut AppState, client_id: i64, kill: bool) -> anyhow::Result<()> {
+    fn monado_client_terminate(
+        &mut self,
+        app: &mut AppState,
+        client_id: i64,
+        kill: bool,
+    ) -> anyhow::Result<()> {
         if app.monado_state.is_none() {
             return Ok(()); // no monado available
         }
@@ -769,6 +774,29 @@ impl DashInterface<AppState> for DashInterfaceLive {
 
     fn display_refresh_rate(&mut self, app: &mut AppState) -> Option<f32> {
         app.display_refresh.current
+    }
+
+    fn controller_battery(&mut self, app: &mut AppState) -> dash_interface::ControllerBattery {
+        use crate::backend::input::TrackedDeviceRole;
+
+        let mut battery = dash_interface::ControllerBattery::default();
+        for device in &app.input_state.devices {
+            let Some(soc) = device.soc else {
+                continue;
+            };
+            let state = dash_interface::BatteryState {
+                percent: (soc * 100.0).round().clamp(0.0, 100.0) as u32,
+                charging: device.charging,
+            };
+            match device.role {
+                TrackedDeviceRole::LeftHand if battery.left.is_none() => battery.left = Some(state),
+                TrackedDeviceRole::RightHand if battery.right.is_none() => {
+                    battery.right = Some(state)
+                }
+                _ => {}
+            }
+        }
+        battery
     }
 
     fn display_refresh_rate_set(&mut self, app: &mut AppState, rate_hz: f32) {

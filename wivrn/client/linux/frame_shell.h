@@ -33,6 +33,10 @@
 
 namespace frame_shell
 {
+// Controller charge in percent, -1 when unknown: the bars on the controller models.
+inline std::atomic<int> left_controller_battery{-1};
+inline std::atomic<int> right_controller_battery{-1};
+
 struct input_capture_state {
     std::array<bool, 256> inputs{};
     uint32_t pose_mask = 0;
@@ -326,6 +330,14 @@ std::optional<std::string> take_command(Accept && accept)
     char buffer[512];
     while (command_poll(buffer, sizeof(buffer))) {
 	    std::string_view command(buffer);
+	    if (command.starts_with("controller_battery ")) {
+		int left = -1, right = -1;
+		if (std::sscanf(buffer, "controller_battery %d %d", &left, &right) == 2) {
+			left_controller_battery.store(left, std::memory_order_relaxed);
+			right_controller_battery.store(right, std::memory_order_relaxed);
+		}
+		continue;
+	    }
 	    if (command.starts_with("connect ") || command.starts_with("disconnect") ||
 		command.starts_with("pin_vr ") || command == "auto_vr" || command.starts_with("pin ") ||
 		command == "pin_cancel" || command.starts_with("autoconnect ") || command.starts_with("forget "))

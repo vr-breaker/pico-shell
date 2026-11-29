@@ -76,6 +76,20 @@ impl InterfaceFeats {
 	}
 }
 
+/// One controller's charge, as the battery menu shows it.
+#[derive(Clone, Copy)]
+pub struct BatteryState {
+	pub percent: u32,
+	pub charging: bool,
+}
+
+/// The two controllers' charge; `None` when that controller is not reporting.
+#[derive(Clone, Copy, Default)]
+pub struct ControllerBattery {
+	pub left: Option<BatteryState>,
+	pub right: Option<BatteryState>,
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct HmdStats {
 	pub rotations_rad: f32, // total raw in radians
@@ -176,6 +190,10 @@ pub trait DashInterface<T> {
 	/// The display refresh rate currently applied, in Hz.
 	fn display_refresh_rate(&mut self, _data: &mut T) -> Option<f32> {
 		None
+	}
+	/// The left and right controllers' charge, for the battery menu.
+	fn controller_battery(&mut self, _data: &mut T) -> ControllerBattery {
+		ControllerBattery::default()
 	}
 	/// Ask the runtime for another display refresh rate. Applied by the render
 	/// thread, so the menu keeps showing the current rate until it takes effect.

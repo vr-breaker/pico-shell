@@ -19,10 +19,13 @@
 #include "input_profile.h"
 
 #include "application.h"
+#include "linux/frame_shell.h"
 #include "render/scene_components.h"
 #include "utils/mapped_file.h"
 #include "xr/space.h"
+#include <algorithm>
 #include <array>
+#include <cstring>
 #include <entt/entity/fwd.hpp>
 #include <entt/entt.hpp>
 #include <glm/gtc/matrix_access.hpp>
@@ -195,6 +198,79 @@ void setup_ray_shader(entt::registry & scene, entt::entity entity, const ray_ext
 	auto & node = scene.get<components::node>(entity);
 	node.set_extra_shader_data(initial_data);
 }
+
+/// The PICO 4 model has a flat bevel at the bottom of the handle around its power
+/// button; the battery strip sits just above the button on that bevel.
+void add_battery_bar(scene & scene, entt::entity controller, bool right, controller_battery_bar & bar, uint32_t layer_mask)
+{
+	auto [root, node] = scene.add_gltf("assets://controllers/battery-bar.glb", layer_mask);
+
+	// The bevel's outward normal and the bar's long axis (across the handle).
+	const float sx = right ? -1.f : 1.f;
+	glm::vec3 normal = glm::normalize(glm::vec3(0.009f * sx, 0.727f, 0.686f));
+	glm::vec3 long_axis = glm::vec3(sx, 0, 0);
+	long_axis = glm::normalize(long_axis - normal * glm::dot(normal, long_axis));
+	glm::vec3 up_axis = glm::cross(normal, long_axis);
+
+	node.parent = controller;
+	node.position = glm::vec3(0.00814f * sx, -0.01940f, 0.06644f) + normal * 0.0005f;
+	node.orientation = glm::quat_cast(glm::mat3(long_axis, up_axis, normal));
+	node.scale = glm::vec3(0.0140f, 0.0026f, 0.0006f);
+	node.visible = false;
+
+	bar.root = root;
+	bar.fill = find_node_by_name(scene.world, "battery_fill", root);
+
+	auto & fill_node = scene.world.get<components::node>(bar.fill);
+	// The mesh is shared between both hands; give each bar its own material.
+	fill_node.mesh = std::make_shared<renderer::mesh>(*fill_node.mesh);
+	fill_node.mesh->primitives[0].material_ = scene.create_material([](renderer::material & material) {
+		material.name = "battery-fill";
+		material.staging.base_color_factor = glm::vec4(0.15f, 1.f, 0.35f, 1.f);
+		material.staging.base_emissive_factor = glm::vec4(0.1f, 0.7f, 0.25f, 1.f);
+		material.staging.metallic_factor = 0.f;
+		material.staging.roughness_factor = 0.5f;
+		material.double_sided = false;
+		material.blend_enable = false;
+	});
+	bar.fill_material = fill_node.mesh->primitives[0].material_;
+}
+
+void update_battery_bar(entt::registry & scene, controller_battery_bar & bar, int level)
+{
+	if (bar.root == entt::null or not bar.fill_material)
+		return;
+
+	auto & root = scene.get<components::node>(bar.root);
+	if (level < 0)
+	{
+		// The controller is off or its charge is unknown: no strip.
+		root.visible = false;
+		return;
+	}
+	root.visible = true;
+
+	if (level == bar.shown_level)
+		return;
+	bar.shown_level = level;
+
+	auto & fill = scene.get<components::node>(bar.fill);
+	fill.scale.x = std::clamp(level / 100.f, 0.f, 1.f);
+
+	glm::vec3 rgb;
+	if (level <= 20)
+		rgb = {1.f, 0.15f, 0.1f};
+	else if (level <= 50)
+		rgb = {1.f, 0.72f, 0.1f};
+	else
+		rgb = {0.15f, 1.f, 0.35f};
+
+	auto & material = bar.fill_material;
+	material->staging.base_color_factor = glm::vec4(rgb, 1.f);
+	material->staging.base_emissive_factor = glm::vec4(rgb * 0.7f, 1.f);
+	std::memcpy(material->buffer->map(), &material->staging, sizeof(material->staging));
+	material->buffer->unmap();
+}
 } // namespace
 
 input_profile::input_profile(scene & scene, const std::filesystem::path & json_profile, uint32_t layer_mask_controller, uint32_t layer_mask_ray, XrAction left_trigger, XrAction right_trigger)
@@ -291,6 +367,11 @@ input_profile::input_profile(scene & scene, const std::filesystem::path & json_p
 		node.name = layout;
 		entity = e;
 		scene.world.emplace<components::bound_space>(e, space, 0);
+
+		if (layout == "left")
+			add_battery_bar(scene, e, false, left_battery_bar, layer_mask_controller);
+		else if (layout == "right")
+			add_battery_bar(scene, e, true, right_battery_bar, layer_mask_controller);
 
 		spdlog::debug("Created entity {}", layout);
 	}
@@ -511,6 +592,13 @@ void input_profile::apply(
 			node.set_extra_shader_data(ray_extra_shader_data{{}, value});
 		}
 	}
+
+	update_battery_bar(scene,
+	                   left_battery_bar,
+	                   frame_shell::left_controller_battery.load(std::memory_order_relaxed));
+	update_battery_bar(scene,
+	                   right_battery_bar,
+	                   frame_shell::right_controller_battery.load(std::memory_order_relaxed));
 
 	for (auto && [entity, node]: scene.view<components::node, components::clipped_by_gui>().each())
 	{

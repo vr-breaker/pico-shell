@@ -22,11 +22,26 @@
 #include <cstdint>
 #include <entt/fwd.hpp>
 #include <filesystem>
+#include <memory>
 #include <glm/glm.hpp>
 #include <magic_enum_containers.hpp>
 #include <span>
 #include <xr/space.h>
 #include <openxr/openxr.h>
+
+namespace renderer
+{
+struct material;
+}
+
+/// The battery strip on the bottom of a controller model.
+struct controller_battery_bar
+{
+	entt::entity root = entt::null;
+	entt::entity fill = entt::null;
+	std::shared_ptr<renderer::material> fill_material;
+	int shown_level = -2;
+};
 
 struct input_profile
 {
@@ -34,6 +49,9 @@ struct input_profile
 
 	entt::entity left_ray;
 	entt::entity right_ray;
+
+	controller_battery_bar left_battery_bar;
+	controller_battery_bar right_battery_bar;
 
 	magic_enum::containers::array<xr::spaces, std::pair<glm::vec3, glm::quat>> offset;
 

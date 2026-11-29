@@ -7,6 +7,15 @@
         <label id="power_names" text="" size="14" />
         <label id="power_values" text="" size="14" />
       </div>
+      <label text="Controllers" weight="bold" size="14" />
+      <div flex_direction="row" gap="12" align_items="center">
+        <sprite id="battery_left_icon" src_builtin="@/dashboard/battery.svg" width="20" height="20" />
+        <label id="battery_left" text="Left: –" size="14" />
+      </div>
+      <div flex_direction="row" gap="12" align_items="center">
+        <sprite id="battery_right_icon" src_builtin="@/dashboard/battery.svg" width="20" height="20" />
+        <label id="battery_right" text="Right: –" size="14" />
+      </div>
       <label translation="BATTERY_MENU.PERFORMANCE" weight="bold" size="14" />
       <Button id="mode_streaming" translation="BATTERY_MENU.MODE_STREAMING" width="100%" />
       <Button id="mode_standard" translation="BATTERY_MENU.MODE_STANDARD" width="100%" />

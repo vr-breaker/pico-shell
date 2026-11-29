@@ -31,6 +31,12 @@ use wlx_common::{
 	timestep::{self, Timestep},
 };
 
+const BATTERY_OK: wgui::drawing::Color = wgui::drawing::Color::new(0.45, 0.85, 0.55, 1.);
+const BATTERY_MID: wgui::drawing::Color = wgui::drawing::Color::new(0.95, 0.75, 0.25, 1.);
+const BATTERY_LOW: wgui::drawing::Color = wgui::drawing::Color::new(0.9, 0.35, 0.3, 1.);
+const BATTERY_CHARGING: wgui::drawing::Color = wgui::drawing::Color::new(0.38, 0.62, 0.9, 1.);
+const BATTERY_UNKNOWN: wgui::drawing::Color = wgui::drawing::Color::new(0.55, 0.55, 0.6, 1.);
+
 use crate::{
 	assets,
 	tab::{
@@ -311,7 +317,7 @@ impl<T: 'static> Frontend<T> {
 		}
 
 		self.update_playspace_menu(params.data)?;
-		self.update_battery_menu()?;
+		self.update_battery_menu(params.data)?;
 		self.update_ipd_menu(params.data)?;
 		self.update_audio_menu(params.data)?;
 
@@ -453,7 +459,7 @@ impl<T: 'static> Frontend<T> {
 				self.interface.wivrn_launch(params.data, &host, &app_id, &name)
 			}
 			FrontendTask::ShowPowerMenu => self.action_show_power_menu()?,
-			FrontendTask::ShowBatteryMenu => self.action_show_battery_menu()?,
+			FrontendTask::ShowBatteryMenu => self.action_show_battery_menu(params.data)?,
 			FrontendTask::ShowIpdMenu => self.action_show_ipd_menu(params.data)?,
 			FrontendTask::SetIpd(mm) => self.action_set_ipd(params.data, mm),
 			FrontendTask::NudgeIpd(delta) => self.action_nudge_ipd(delta),
@@ -789,7 +795,7 @@ impl<T: 'static> Frontend<T> {
 		self.update_playspace_menu(data)
 	}
 
-	fn action_show_battery_menu(&mut self) -> anyhow::Result<()> {
+	fn action_show_battery_menu(&mut self, data: &mut T) -> anyhow::Result<()> {
 		let state = self.open_shell_menu(
 			&self.window_battery.clone(),
 			"Battery / performance",
@@ -806,11 +812,11 @@ impl<T: 'static> Frontend<T> {
 		}
 		self.menu_battery = Some(state);
 		self.battery_updated = None;
-		self.update_battery_menu()
+		self.update_battery_menu(data)
 	}
 
 	/// Battery state, power draw and the performance mode, once a second while the menu is open
-	fn update_battery_menu(&mut self) -> anyhow::Result<()> {
+	fn update_battery_menu(&mut self, data: &mut T) -> anyhow::Result<()> {
 		let Some(state) = &mut self.menu_battery else {
 			return Ok(());
 		};
@@ -916,6 +922,44 @@ impl<T: 'static> Frontend<T> {
 					.set_text(&mut self.layout.common(), Translation::from_raw_text(text));
 			}
 		}
+		// Controllers: the same rows every time, with what's unknown marked.
+		let controllers = self.interface.controller_battery(data);
+		for (name, battery, icon_id, label_id) in [
+			("Left", controllers.left, "battery_left_icon", "battery_left"),
+			("Right", controllers.right, "battery_right_icon", "battery_right"),
+		] {
+			let (text, color) = battery.map_or_else(
+				|| (format!("{name}: –"), BATTERY_UNKNOWN),
+				|battery| {
+					let color = if battery.charging {
+						BATTERY_CHARGING
+					} else if battery.percent <= 20 {
+						BATTERY_LOW
+					} else if battery.percent <= 50 {
+						BATTERY_MID
+					} else {
+						BATTERY_OK
+					};
+					let text = if battery.charging {
+						format!("{name}: {} % (charging)", battery.percent)
+					} else {
+						format!("{name}: {} %", battery.percent)
+					};
+					(text, color)
+				},
+			);
+			if let Ok(label) = state.fetch_widget(&self.layout.state, label_id) {
+				let mut label = label.widget.cast::<WidgetLabel>()?;
+				label.set_text(&mut self.layout.common(), Translation::from_raw_text(&text));
+				label.set_color(&mut self.layout.common(), color.into(), false);
+			}
+			if let Ok(icon) = state.fetch_widget(&self.layout.state, icon_id) {
+				icon.widget
+					.cast::<WidgetSprite>()?
+					.set_color(&mut self.layout.common(), color.into());
+			}
+		}
+
 		let mode = frame_power::performance_mode();
 		for (id, button_mode) in [
 			("mode_streaming", frame_power::PerformanceMode::StreamingOptimized),
