@@ -41,8 +41,8 @@ as 0/20/40/60/80/100 %.
   the power button: the long axis across the handle, the normal
   `(±0.009, 0.727, 0.686)` (the button face is the +Y side, mirrored per hand),
   the centre at the button's cover (68.94 mm down the handle), and the bar
-  14.0 × 2.6 × 0.6 mm. It sits 3 mm proud of the bevel to clear the curved
-  shell; the first attempt was mirrored in X and inside the surface, which put
+  14.0 × 2.6 × 0.6 mm. It sits 1.5 mm proud of the bevel, flush with the
+  curved shell at the bottom; the first attempt was mirrored in X and inside the surface, which put
   it near the tracking ring. The fill mesh is cloned per hand
   (the glTF cache shares meshes) and gets its own material, whose host-visible
   uniform buffer is rewritten when the level changes, setting both the base
