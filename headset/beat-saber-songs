@@ -619,6 +619,12 @@ def delete_song(playlist, folder, disabled=False, staged=False):
         raise ValueError("Close Beat Saber before deleting a song")
     path = song_dir(playlist, folder, disabled, staged)
     shutil.rmtree(path)
+    if staged:
+        for empty in (staging_path(playlist), STAGING_DIR):
+            try:
+                os.rmdir(empty)
+            except OSError:
+                pass
 
 
 # ---------------------------------------------------------------------------
@@ -645,7 +651,6 @@ def import_zip(data, playlist, archive_name, staging):
     the status of the copy that already exists ("installed" or "queued").
     """
     destination_root = staging_path(playlist) if staging else playlist_path(playlist)
-    os.makedirs(destination_root, exist_ok=True)
     status = "queued" if staging else "installed"
 
     installed = []
@@ -728,6 +733,7 @@ def import_zip(data, playlist, archive_name, staging):
                 )
                 continue
 
+            os.makedirs(destination_root, exist_ok=True)
             temp = tempfile.mkdtemp(prefix=".upload-", dir=destination_root)
             try:
                 for info_file, name in files:
@@ -756,6 +762,17 @@ def import_zip(data, playlist, archive_name, staging):
                     "fingerprint": song_fingerprint(info),
                 }
             )
+
+    # A duplicate-only upload creates no staging folder; keep the tree tidy.
+    if staging:
+        try:
+            os.rmdir(destination_root)
+        except OSError:
+            pass
+        try:
+            os.rmdir(STAGING_DIR)
+        except OSError:
+            pass
 
     return installed, queued, duplicates, warnings
 
