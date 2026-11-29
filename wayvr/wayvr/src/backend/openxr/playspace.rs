@@ -458,6 +458,7 @@ impl PlayspaceMover {
         if !apply_offset(after, &mut monado.ipc) {
             return;
         }
+        app.stage_space_dirty = true;
         self.playspace_state.openxr_space_center = calibration;
         if app.floor_calibration.needs_save {
             self.save_center();
@@ -488,6 +489,7 @@ impl PlayspaceMover {
         if !apply_offset(after, &mut monado.ipc) {
             return false;
         }
+        app.stage_space_dirty = true;
         self.stop_moving();
         self.playspace_state.openxr_space_center = calibration;
         self.save_center();
@@ -543,6 +545,7 @@ impl PlayspaceMover {
         if !apply_offset(calibration, &mut monado.ipc) {
             return;
         }
+        app.stage_space_dirty = true;
         self.stop_moving();
         self.drag_offset = Affine3A::IDENTITY;
         if !app.session.config.space_drag_affects_world {
@@ -561,16 +564,26 @@ impl PlayspaceMover {
             .pointers
             .iter()
             .map(|hand| {
-                self.drag_offset
-                    .transform_point3a(hand.raw_pose.translation)
+                let pose = self.drag_offset * hand.raw_pose;
+                // Flat controller: ~3 cm above the floor; upright: up to ~18 cm.
+                let vertical = pose
+                    .matrix3
+                    .x_axis
                     .y
+                    .abs()
+                    .max(pose.matrix3.y_axis.y.abs())
+                    .max(pose.matrix3.z_axis.y.abs());
+                pose.translation.y - (0.03 + 0.15 * vertical)
             })
-            .fold(f32::INFINITY, f32::min)
-            - 0.05;
+            .fold(f32::INFINITY, f32::min);
         if !floor.is_finite() {
             return;
         }
         calibration.translation.y += floor;
+        log::info!(
+            "Floor calibration: controller on floor {floor:.3} m -> STAGE offset {:.3} m",
+            calibration.translation.y
+        );
         app.floor_calibration.stop();
         self.set_calibration(app, overlays, calibration);
     }

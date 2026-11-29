@@ -62,6 +62,9 @@ pub struct AppState {
     /// Calibrated floor coordinates from the current dragged stage.
     pub floor_from_stage: Affine3A,
     pub floor_from_raw: Affine3A,
+    /// Recreate the OpenXR STAGE space after a floor change; existing spaces keep
+    /// the offset they were created with, so layers would stay at the old floor.
+    pub stage_space_dirty: bool,
     pub floor_calibration: crate::floor_estimate::FloorCalibration,
     pub anchor_grabbed: bool,
 
@@ -222,6 +225,7 @@ impl AppState {
             anchor: Affine3A::IDENTITY,
             floor_from_stage: Affine3A::IDENTITY,
             floor_from_raw: Affine3A::IDENTITY,
+            stage_space_dirty: false,
             floor_calibration: crate::floor_estimate::FloorCalibration::new(
                 session.config.floor_calibration_on_start,
             ),

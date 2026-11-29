@@ -402,6 +402,22 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
         }
         app.floor_from_raw = playspace_mover.floor_from_raw();
 
+        // OpenXR reference spaces keep the offset they were created with. Recreate
+        // STAGE after a floor change so the floor grid follows the controller fix.
+        if app.stage_space_dirty {
+            match xr_state
+                .session
+                .create_reference_space(xr::ReferenceSpaceType::STAGE, xr::Posef::IDENTITY)
+            {
+                Ok(stage) => {
+                    xr_state.stage = std::sync::Arc::new(stage);
+                    log::info!("Stage reference space recreated after the floor change");
+                }
+                Err(e) => log::warn!("Cannot recreate the Stage reference space: {e:?}"),
+            }
+            app.stage_space_dirty = false;
+        }
+
         // Read after the playspace update so a double click hides its windows on this same frame.
         let quick_passthrough = crate::frame_shell::quick_passthrough();
 
