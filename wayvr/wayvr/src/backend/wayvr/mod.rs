@@ -147,6 +147,23 @@ pub enum WayVRTask {
     DndDropped,
 }
 
+/// The point a click was sent to: the release and a following click use it, so the laser's jitter
+/// cannot turn a click into a drag or move the second half of a double click onto another item.
+#[derive(Clone, Copy)]
+struct ClickAnchor {
+    window: window::WindowHandle,
+    pos: DVec2,
+    /// Movement is frozen until then (the click freeze).
+    until: Instant,
+    /// The trigger is still down.
+    pressed: bool,
+}
+
+fn within_click_deadzone(a: DVec2, b: DVec2) -> bool {
+    let deadzone = f64::from(crate::backend::input::CLICK_DEADZONE_PX);
+    (a.x - b.x).abs() <= deadzone && (a.y - b.y).abs() <= deadzone
+}
+
 pub struct WvrServerState {
     pub manager: client::WayVRCompositor,
     pub wm: window::WindowManager,
@@ -155,6 +172,7 @@ pub struct WvrServerState {
     ticks: u64,
     cur_modifiers: u8,
     mouse_freeze: Instant,
+    click: Option<ClickAnchor>,
     window_to_overlay: HashMap<window::WindowHandle, OverlayID>,
     overlay_to_window: SecondaryMap<OverlayID, window::WindowHandle>,
     process_overlays: HashMap<process::ProcessHandle, Vec<OverlayID>>,
@@ -327,6 +345,7 @@ impl WvrServerState {
             tasks,
             cur_modifiers: 0,
             mouse_freeze: Instant::now(),
+            click: None,
             window_to_overlay: HashMap::new(),
             overlay_to_window: SecondaryMap::new(),
             process_overlays: HashMap::new(),
@@ -1172,6 +1191,25 @@ impl WvrServerState {
         });
     }
 
+    /// Whether a click's anchor holds the pointer at `pos`: jitter within the deadzone does not
+    /// move the pointer, and while the trigger is down the ray must leave the deadzone before a
+    /// drag can start. A deliberate move clears the anchor.
+    fn click_holds(&mut self, pos: DVec2, hover_window: window::WindowHandle) -> bool {
+        let Some(click) = self.click else {
+            return false;
+        };
+        if click.window != hover_window {
+            self.click = None;
+            return false;
+        }
+        if within_click_deadzone(pos, click.pos) || (click.pressed && click.until > Instant::now())
+        {
+            return true;
+        }
+        self.click = None;
+        false
+    }
+
     pub fn send_mouse_move(
         &mut self,
         target: PointerFocusTarget,
@@ -1184,6 +1222,9 @@ impl WvrServerState {
         }
 
         let global_pos = DVec2::from(global_pos);
+        if self.click_holds(global_pos, hover_window) {
+            return;
+        }
 
         let (focus, focus_keyboard) = self.get_mouse_focus(target, hover_window, picking_focus);
         if focus_keyboard.is_some() {
@@ -1215,8 +1256,33 @@ impl WvrServerState {
         pressed: bool,
         click_freeze: i32,
     ) {
+        let now = Instant::now();
+        let freeze = Duration::from_millis(click_freeze.max(0) as u64);
+        let mut global_pos = DVec2::from(global_pos);
+
         if pressed {
-            self.mouse_freeze = Instant::now() + Duration::from_millis(click_freeze.max(0) as u64);
+            self.mouse_freeze = now + freeze;
+            // A click within the deadzone of the last one uses its point, so the two clicks of a
+            // double click land on the same pixel however the laser jittered in between
+            if let Some(click) = self.click
+                && click.window == hover_window
+                && within_click_deadzone(global_pos, click.pos)
+            {
+                global_pos = click.pos;
+            }
+            self.click = Some(ClickAnchor {
+                window: hover_window,
+                pos: global_pos,
+                until: now + freeze,
+                pressed: true,
+            });
+        } else if let Some(click) = self.click.as_mut()
+            && click.window == hover_window
+        {
+            // Release where it was pressed, not where the laser drifted to
+            global_pos = click.pos;
+            click.pressed = false;
+            click.until = now;
         }
 
         let (focus, focus_keyboard) = self.get_mouse_focus(target, hover_window, pressed);
@@ -1231,7 +1297,6 @@ impl WvrServerState {
             self.wm.keyboard_focus = Some(hover_window);
         }
 
-        let global_pos = DVec2::from(global_pos);
         let linear_delta = self.get_mouse_relative(global_pos, hover_window);
 
         self.manager
@@ -1281,6 +1346,7 @@ impl WvrServerState {
     }
 
     pub fn send_dnd_release(&mut self, index: MouseIndex) {
+        self.click = None;
         self.manager.send_pointer_button(index, false);
     }
 

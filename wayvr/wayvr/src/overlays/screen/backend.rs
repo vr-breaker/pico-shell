@@ -5,7 +5,9 @@ use wlx_capture::{WlxCapture, frame::Transform};
 
 use crate::{
     XrBackend,
-    backend::input::{CursorId, HoverResult, LOCAL_CURSOR, PointerHit, PointerMode},
+    backend::input::{
+        CLICK_DEADZONE_PX, CursorId, HoverResult, LOCAL_CURSOR, PointerHit, PointerMode,
+    },
     overlays::screen::capture::MyFirstDmaExporter,
     state::AppState,
     subsystem::{
@@ -29,6 +31,7 @@ pub(crate) fn screen_hover(
     hit: &PointerHit,
     pos: Vec2,
     cursor: CursorId,
+    deadzone: Vec2,
 ) -> HoverResult {
     #[cfg(debug_assertions)]
     log::trace!("Hover: {:?}", hit.uv);
@@ -42,7 +45,10 @@ pub(crate) fn screen_hover(
 
     if (!app.session.config.focus_follows_mouse_mode
         || app.input_state.pointers[hit.pointer].now.move_mouse)
-        && app.input_state.cursors.hover(cursor, hit.pointer)
+        && app
+            .input_state
+            .cursors
+            .hover(cursor, hit.pointer, pos, deadzone)
     {
         app.hid_provider
             .inner
@@ -59,6 +65,7 @@ pub(crate) fn screen_pointer(
     pressed: bool,
     pos: Vec2,
     cursor: CursorId,
+    deadzone: Vec2,
 ) {
     let mut btn = match hit.mode {
         PointerMode::Right => MOUSE_RIGHT,
@@ -76,19 +83,26 @@ pub(crate) fn screen_pointer(
     }
 
     if pressed {
-        app.input_state.cursors.take(cursor, hit.pointer);
         let freeze = app.session.config.click_freeze_time_ms.max(0) as u64;
-        app.input_state.cursors.hold(cursor, freeze);
+        let anchor =
+            app.input_state
+                .cursors
+                .click_press(cursor, hit.pointer, pos, deadzone, freeze);
+        // Point at the click before pressing: a press at the previous frame's position followed by
+        // a move would read as a tiny drag to the application.
+        app.hid_provider
+            .inner
+            .mouse_move(DVec2::new(anchor.x as _, anchor.y as _));
+        app.hid_provider.inner.send_button(btn, true);
+    } else {
+        // Release at the pressed point too, so the release cannot land somewhere the ray drifted to
+        if let Some(anchor) = app.input_state.cursors.click_release(cursor) {
+            app.hid_provider
+                .inner
+                .mouse_move(DVec2::new(anchor.x as _, anchor.y as _));
+        }
+        app.hid_provider.inner.send_button(btn, false);
     }
-
-    app.hid_provider.inner.send_button(btn, pressed);
-
-    if !pressed {
-        return;
-    }
-    app.hid_provider
-        .inner
-        .mouse_move(DVec2::new(pos.x as _, pos.y as _));
 }
 
 pub(crate) fn screen_scroll(
@@ -358,6 +372,7 @@ impl OverlayBackend for ScreenBackend {
             hit,
             self.mouse_transform.transform_point2(hit.uv),
             LOCAL_CURSOR,
+            Vec2::splat(CLICK_DEADZONE_PX),
         )
     }
     fn on_pointer(&mut self, app: &mut AppState, hit: &PointerHit, pressed: bool) {
@@ -367,6 +382,7 @@ impl OverlayBackend for ScreenBackend {
             pressed,
             self.mouse_transform.transform_point2(hit.uv),
             LOCAL_CURSOR,
+            Vec2::splat(CLICK_DEADZONE_PX),
         );
     }
 

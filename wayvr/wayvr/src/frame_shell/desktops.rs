@@ -1,6 +1,8 @@
 //! PC monitors: their overlays, frames and the input sent back
 
 use super::*;
+use crate::backend::input::CLICK_DEADZONE_PX;
+use glam::Vec2;
 
 pub(crate) extern "C" fn desktop_surface(info: *const DesktopSurface) {
     let Some(info) = (unsafe { info.as_ref() }) else {
@@ -441,6 +443,18 @@ fn screen_state(name: &str) -> [String; 3] {
 }
 
 impl DesktopOverlay {
+    /// The click deadzone in this screen's normalized coordinates: a few screen pixels, so the
+    /// laser's jitter around a click does not move the PC's pointer off the clicked item
+    fn click_deadzone(&self) -> Vec2 {
+        self.meta
+            .map_or(Vec2::splat(CLICK_DEADZONE_PX / 1920.0), |meta| {
+                Vec2::new(
+                    CLICK_DEADZONE_PX / meta.extent[0].max(1) as f32,
+                    CLICK_DEADZONE_PX / meta.extent[1].max(1) as f32,
+                )
+            })
+    }
+
     /// The placeholder, rebuilt when what it says changes
     fn placeholder(&mut self, app: &mut AppState) -> anyhow::Result<ShouldRender> {
         let state = screen_state(&self.name);
@@ -628,6 +642,7 @@ impl OverlayBackend for DesktopOverlay {
         if let Some((offline, _)) = &mut self.offline {
             return offline.on_hover(app, hit);
         }
+        let deadzone = self.click_deadzone();
         // A pointer that didn't move doesn't move the mouse, so the PC's own mouse keeps working
         if let Some(meta) = self.meta {
             let pixel = [
@@ -636,12 +651,14 @@ impl OverlayBackend for DesktopOverlay {
             ];
             if self.last_hover.replace((hit.pointer, pixel)) == Some((hit.pointer, pixel)) {
                 // Still counts as pointing at this PC, which keeps the cursor from the other laser
-                app.input_state.cursors.hover(self.key >> 32, hit.pointer);
+                app.input_state
+                    .cursors
+                    .hover(self.key >> 32, hit.pointer, hit.uv, deadzone);
                 return HoverResult::consume();
             }
         }
         POINTER_SURFACE.store(self.key, Ordering::Relaxed);
-        screen_hover(app, hit, hit.uv, self.key >> 32)
+        screen_hover(app, hit, hit.uv, self.key >> 32, deadzone)
     }
     fn on_left(&mut self, app: &mut AppState, pointer: usize) {
         if let Some((offline, _)) = &mut self.offline {
@@ -657,7 +674,8 @@ impl OverlayBackend for DesktopOverlay {
             return;
         }
         POINTER_SURFACE.store(self.key, Ordering::Relaxed);
-        screen_pointer(app, hit, pressed, hit.uv, self.key >> 32);
+        let deadzone = self.click_deadzone();
+        screen_pointer(app, hit, pressed, hit.uv, self.key >> 32, deadzone);
     }
     fn on_scroll(&mut self, app: &mut AppState, hit: &PointerHit, delta: WheelDelta) {
         if self.offline.is_none() {

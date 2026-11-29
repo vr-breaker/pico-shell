@@ -290,11 +290,33 @@ impl InputState {
 pub type CursorId = u64;
 pub const LOCAL_CURSOR: CursorId = u64::MAX;
 
+/// How far the laser may wander from a click before the cursor is let go, in screen pixels.
+/// Jitter inside it is ignored, so the second click of a double click lands on the first one and
+/// a short trigger pull cannot turn into a drag.
+pub const CLICK_DEADZONE_PX: f32 = 20.0;
+
+/// Where a click landed: the release and a following click use the same point instead of wherever
+/// the laser has drifted to.
+#[derive(Clone, Copy)]
+struct ClickLock {
+    anchor: Vec2,
+    /// Motion beyond the deadzone is ignored until then (the click freeze): a short trigger pull
+    /// must not drag. Once it ends, moving beyond the deadzone starts a real drag.
+    until: Instant,
+    /// The trigger is still down.
+    pressed: bool,
+}
+
+fn within_deadzone(pos: Vec2, anchor: Vec2, deadzone: Vec2) -> bool {
+    (pos.x - anchor.x).abs() <= deadzone.x && (pos.y - anchor.y).abs() <= deadzone.y
+}
+
 struct CursorState {
     id: CursorId,
     owner: usize,
     /// Moves wait until then (move throttle, click freeze)
     next_move: Instant,
+    click: Option<ClickLock>,
 }
 
 /// Which laser drives each cursor: only its owner moves it, so lasers on two screens of one cursor don't fight
@@ -312,10 +334,28 @@ impl Cursors {
         self.hovering = [None, None];
     }
 
-    /// A hover of `pointer` on a screen of `cursor`: true if it may move the cursor now. It takes the cursor
-    /// while the owner points at none of that cursor's screens.
-    pub fn hover(&mut self, cursor: CursorId, pointer: usize) -> bool {
+    /// A hover of `pointer` on a screen of `cursor` at `pos`: true if it may move the cursor now.
+    /// It takes the cursor while the owner points at none of that cursor's screens.
+    pub fn hover(&mut self, cursor: CursorId, pointer: usize, pos: Vec2, deadzone: Vec2) -> bool {
         self.hovering[pointer] = Some(cursor);
+
+        let click = self
+            .cursors
+            .iter()
+            .find(|c| c.id == cursor)
+            .and_then(|c| c.click);
+        if let Some(click) = click {
+            // Hold the click's position: jitter must not move the cursor off the item, and the
+            // ray must leave the deadzone before a drag can start (or before it wanders to
+            // another item between the two clicks of a double click).
+            if within_deadzone(pos, click.anchor, deadzone)
+                || (click.pressed && click.until > Instant::now())
+            {
+                return false;
+            }
+            self.state(cursor).click = None;
+        }
+
         let owner_busy = self
             .cursors
             .iter()
@@ -332,12 +372,52 @@ impl Cursors {
         self.state(cursor).next_move <= Instant::now()
     }
 
+    /// A trigger press of `pointer` at `pos`: returns the point to click at, which is the previous
+    /// click's anchor when the laser is still within the deadzone, so the second click of a double
+    /// click hits the same pixel. Movement stays frozen for `freeze_ms`.
+    pub fn click_press(
+        &mut self,
+        cursor: CursorId,
+        pointer: usize,
+        pos: Vec2,
+        deadzone: Vec2,
+        freeze_ms: u64,
+    ) -> Vec2 {
+        let now = Instant::now();
+        let state = self.state(cursor);
+        state.owner = pointer;
+        let anchor = state
+            .click
+            .filter(|click| within_deadzone(pos, click.anchor, deadzone))
+            .map_or(pos, |click| click.anchor);
+        state.click = Some(ClickLock {
+            anchor,
+            until: now + Duration::from_millis(freeze_ms),
+            pressed: true,
+        });
+        state.next_move = now + Duration::from_millis(freeze_ms);
+        anchor
+    }
+
+    /// Ends a press: returns the point to release at (the pressed one, not wherever the laser is
+    /// now), or `None` when the press already became a drag.
+    pub fn click_release(&mut self, cursor: CursorId) -> Option<Vec2> {
+        let now = Instant::now();
+        let state = self.state(cursor);
+        let click = state.click.as_mut()?;
+        // `hover` clears the lock when a drag starts, so what is left is a click
+        click.pressed = false;
+        click.until = now;
+        state.next_move = now;
+        Some(click.anchor)
+    }
+
     /// A click or scroll takes the cursor
     pub fn take(&mut self, cursor: CursorId, pointer: usize) {
         self.state(cursor).owner = pointer;
     }
 
-    /// No moves of `cursor` for `millis`
+    /// No moves of `cursor` for `millis` (the move throttle)
     pub fn hold(&mut self, cursor: CursorId, millis: u64) {
         self.state(cursor).next_move = Instant::now() + Duration::from_millis(millis);
     }
@@ -350,6 +430,7 @@ impl Cursors {
                     id: cursor,
                     owner: 0,
                     next_move: Instant::now(),
+                    click: None,
                 });
                 self.cursors.len() - 1
             }
@@ -1347,4 +1428,62 @@ fn ray_test(
         local_pos,
         dist,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DEADZONE: Vec2 = Vec2::new(CLICK_DEADZONE_PX, CLICK_DEADZONE_PX);
+
+    fn click(cursors: &mut Cursors, pos: Vec2) -> Vec2 {
+        let anchor = cursors.click_press(LOCAL_CURSOR, 0, pos, DEADZONE, 0);
+        let released = cursors.click_release(LOCAL_CURSOR);
+        assert_eq!(released, Some(anchor));
+        anchor
+    }
+
+    #[test]
+    fn a_second_click_within_the_deadzone_uses_the_first_point() {
+        let mut cursors = Cursors::default();
+        let first = click(&mut cursors, Vec2::new(100., 100.));
+        let second = click(
+            &mut cursors,
+            Vec2::new(
+                100. + CLICK_DEADZONE_PX * 0.9,
+                100. - CLICK_DEADZONE_PX * 0.9,
+            ),
+        );
+        assert_eq!(first, Vec2::new(100., 100.));
+        assert_eq!(second, first);
+    }
+
+    #[test]
+    fn a_click_outside_the_deadzone_uses_its_own_point() {
+        let mut cursors = Cursors::default();
+        click(&mut cursors, Vec2::new(100., 100.));
+        let second = click(
+            &mut cursors,
+            Vec2::new(100. + CLICK_DEADZONE_PX + 1.0, 100.),
+        );
+        assert_eq!(second, Vec2::new(100. + CLICK_DEADZONE_PX + 1.0, 100.));
+    }
+
+    #[test]
+    fn hover_is_held_inside_the_deadzone_and_let_go_outside() {
+        let mut cursors = Cursors::default();
+        click(&mut cursors, Vec2::new(100., 100.));
+        assert!(!cursors.hover(
+            LOCAL_CURSOR,
+            0,
+            Vec2::new(100. + CLICK_DEADZONE_PX * 0.5, 100.),
+            DEADZONE
+        ));
+        assert!(cursors.hover(
+            LOCAL_CURSOR,
+            0,
+            Vec2::new(100. + CLICK_DEADZONE_PX + 1.0, 100.),
+            DEADZONE
+        ));
+    }
 }
