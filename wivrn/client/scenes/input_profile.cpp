@@ -206,14 +206,16 @@ void add_battery_bar(scene & scene, entt::entity controller, bool right, control
 	auto [root, node] = scene.add_gltf("assets://controllers/battery-bar.glb", layer_mask);
 
 	// The bevel's outward normal and the bar's long axis (across the handle).
-	const float sx = right ? -1.f : 1.f;
+	// The power button is on the +Y side, so the strip is mirrored per hand.
+	const float sx = right ? 1.f : -1.f;
 	glm::vec3 normal = glm::normalize(glm::vec3(0.009f * sx, 0.727f, 0.686f));
 	glm::vec3 long_axis = glm::vec3(sx, 0, 0);
 	long_axis = glm::normalize(long_axis - normal * glm::dot(normal, long_axis));
 	glm::vec3 up_axis = glm::cross(normal, long_axis);
 
 	node.parent = controller;
-	node.position = glm::vec3(0.00814f * sx, -0.01940f, 0.06644f) + normal * 0.0005f;
+	// 2.5 mm proud of the bevel, just above the power button.
+	node.position = glm::vec3(0.00814f * sx, -0.01940f, 0.06644f) + normal * 0.0025f;
 	node.orientation = glm::quat_cast(glm::mat3(long_axis, up_axis, normal));
 	node.scale = glm::vec3(0.0140f, 0.0026f, 0.0006f);
 	node.visible = false;
