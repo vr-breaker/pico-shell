@@ -31,6 +31,7 @@ import tempfile
 import threading
 import time
 import traceback
+import unicodedata
 import zipfile
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -46,6 +47,7 @@ LOCK = threading.RLock()
 DATA_DIR = None
 PLAYLISTS_DIR = None
 DISABLED_DIR = None
+STAGING_DIR = None
 DURATION_CACHE = {}
 
 
@@ -69,6 +71,11 @@ def playlist_path(name):
 
 def disabled_path(name):
     return os.path.join(DISABLED_DIR, name)
+
+
+def staging_path(name):
+    """Songs uploaded while Beat Saber runs wait here, per playlist."""
+    return os.path.join(STAGING_DIR, name)
 
 
 def is_active(name):
@@ -151,11 +158,13 @@ def find_data_dir(explicit):
 
 def ensure_layout():
     """Adopt an existing real CustomLevels directory and create the symlink layout."""
-    global PLAYLISTS_DIR, DISABLED_DIR
+    global PLAYLISTS_DIR, DISABLED_DIR, STAGING_DIR
     PLAYLISTS_DIR = DATA_DIR + ".playlists"
     DISABLED_DIR = DATA_DIR + ".disabled"
+    STAGING_DIR = DATA_DIR + ".staging"
     os.makedirs(PLAYLISTS_DIR, exist_ok=True)
     os.makedirs(DISABLED_DIR, exist_ok=True)
+    os.makedirs(STAGING_DIR, exist_ok=True)
 
     state = read_state()
     default = safe_name(state.get("active") or "Default")
@@ -221,6 +230,7 @@ def list_playlists():
                 "active": is_active(name),
                 "songs": count_songs(path),
                 "disabled": count_songs(disabled_path(name)),
+                "staged": count_songs(staging_path(name)),
             }
         )
     return out
@@ -255,10 +265,13 @@ def delete_playlist(name):
         raise ValueError(f"Playlist {name!r} does not exist")
     if os.listdir(path):
         raise ValueError("Playlist is not empty; move or delete its songs first")
+    staged = staging_path(name)
+    if os.path.isdir(staged) and os.listdir(staged):
+        raise ValueError("Playlist has queued uploads; wait for Beat Saber to close")
     os.rmdir(path)
-    disabled = disabled_path(name)
-    if os.path.isdir(disabled) and not os.listdir(disabled):
-        os.rmdir(disabled)
+    for empty in (disabled_path(name), staged):
+        if os.path.isdir(empty) and not os.listdir(empty):
+            os.rmdir(empty)
 
 
 def switch_playlist(name):
@@ -326,6 +339,90 @@ def media_name(info, kind):
     if "/" in name or name in (".", ".."):
         return None
     return name
+
+
+def normalize_text(value):
+    """Lower-case a title/artist/mapper for duplicate comparison."""
+    value = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    return re.sub(r"[\W_]+", "", value)
+
+
+def normalize_folder(value):
+    return re.sub(r"\s+", " ", str(value or "")).strip().casefold()
+
+
+def map_key_from_name(value):
+    """The BeatSaver key a folder or zip name starts with, e.g. '291b9 (...)'."""
+    match = re.match(r"^\s*([0-9a-fA-F]{3,40})(?=\s|\(|$)", str(value or ""))
+    return match.group(1).lower() if match else None
+
+
+def song_fingerprint(info):
+    """(_songName, _songAuthorName, _levelAuthorName) for Info.dat v2 and v4."""
+    if not info:
+        return None
+    song = info.get("song") or {}
+    title = _get(info, "_songName", "songName") or song.get("title") or ""
+    artist = _get(info, "_songAuthorName", "songAuthorName") or song.get("author") or ""
+    mapper = _get(info, "_levelAuthorName", "levelAuthorName")
+    if not mapper:
+        mappers = song.get("mappers")
+        if isinstance(mappers, list) and mappers:
+            mapper = " ".join(str(m) for m in mappers)
+    return (normalize_text(title), normalize_text(artist), normalize_text(mapper))
+
+
+def fingerprint_usable(fingerprint):
+    # A title alone is too weak (many maps share "Test"); require an author or
+    # mapper as well before treating equal metadata as the same song.
+    return bool(fingerprint and fingerprint[0] and (fingerprint[1] or fingerprint[2]))
+
+
+def song_records(root, status):
+    """Identity of every song folder in a directory."""
+    records = []
+    try:
+        entries = os.listdir(root)
+    except OSError:
+        return records
+    for folder in entries:
+        if folder.startswith("."):
+            continue
+        path = os.path.join(root, folder)
+        if not os.path.isdir(path):
+            continue
+        records.append(
+            {
+                "folder": folder,
+                "status": status,
+                "key": map_key_from_name(folder),
+                "fingerprint": song_fingerprint(load_info(path)),
+            }
+        )
+    return records
+
+
+def duplicate_of(records, folder, archive_name, info):
+    """A matching song in `records`, by name, BeatSaver key or metadata."""
+    folder_cf = normalize_folder(folder)
+    archive_stem = os.path.basename(archive_name or "")
+    if archive_stem.lower().endswith(".zip"):
+        archive_stem = archive_stem[:-4]
+    archive_cf = normalize_folder(archive_stem)
+    key = map_key_from_name(archive_name) or map_key_from_name(folder)
+    fingerprint = song_fingerprint(info)
+
+    for record in records:
+        if normalize_folder(record["folder"]) in {folder_cf, archive_cf}:
+            return {**record, "reason": "folder"}
+        if key and record["key"] == key:
+            return {**record, "reason": "key"}
+        if (
+            fingerprint_usable(fingerprint)
+            and record["fingerprint"] == fingerprint
+        ):
+            return {**record, "reason": "metadata"}
+    return None
 
 
 def song_meta(song_dir):
@@ -456,12 +553,14 @@ def ffprobe_duration(path):
         return None
 
 
-def song_root(playlist, disabled=False):
+def song_root(playlist, disabled=False, staged=False):
+    if staged:
+        return staging_path(playlist)
     return disabled_path(playlist) if disabled else playlist_path(playlist)
 
 
-def song_dir(playlist, folder, disabled=False):
-    root = song_root(playlist, disabled)
+def song_dir(playlist, folder, disabled=False, staged=False):
+    root = song_root(playlist, disabled, staged)
     if folder != os.path.basename(folder) or folder in ("", ".", ".."):
         raise ValueError("invalid song folder")
     path = os.path.join(root, folder)
@@ -472,8 +571,8 @@ def song_dir(playlist, folder, disabled=False):
     return path
 
 
-def list_songs(playlist, disabled=False):
-    root = song_root(playlist, disabled)
+def list_songs(playlist, disabled=False, staged=False):
+    root = song_root(playlist, disabled, staged)
     try:
         entries = sorted(os.listdir(root))
     except OSError:
@@ -488,7 +587,8 @@ def list_songs(playlist, disabled=False):
             continue
         meta["folder"] = folder
         meta["playlist"] = playlist
-        meta["enabled"] = not disabled
+        meta["enabled"] = not disabled and not staged
+        meta["pending"] = staged
         songs.append(meta)
     return songs
 
@@ -514,8 +614,10 @@ def enable_song(playlist, folder):
     return os.path.basename(target)
 
 
-def delete_song(playlist, folder, disabled=False):
-    path = song_dir(playlist, folder, disabled)
+def delete_song(playlist, folder, disabled=False, staged=False):
+    if not staged and game_running():
+        raise ValueError("Close Beat Saber before deleting a song")
+    path = song_dir(playlist, folder, disabled, staged)
     shutil.rmtree(path)
 
 
@@ -536,11 +638,24 @@ def clean_member(name):
     return "/".join(parts)
 
 
-def import_zip(data, playlist, archive_name):
-    """Extract BeatSaver zips. Returns (imported folder names, skipped warnings)."""
-    destination_root = playlist_path(playlist)
-    imported = []
+def import_zip(data, playlist, archive_name, staging):
+    """Extract BeatSaver zips, or queue them while Beat Saber runs.
+
+    Returns (installed, queued, duplicates, warnings); duplicate entries carry
+    the status of the copy that already exists ("installed" or "queued").
+    """
+    destination_root = staging_path(playlist) if staging else playlist_path(playlist)
+    os.makedirs(destination_root, exist_ok=True)
+    status = "queued" if staging else "installed"
+
+    installed = []
+    queued = []
+    duplicates = []
     warnings = []
+    archive_stem = os.path.basename(archive_name)
+    if archive_stem.lower().endswith(".zip"):
+        archive_stem = archive_stem[:-4]
+    archive_stem = safe_name(archive_stem) if archive_stem else "Song"
 
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         infos = archive.infolist()
@@ -565,10 +680,11 @@ def import_zip(data, playlist, archive_name):
             raise ValueError("No Info.dat in the archive")
 
         roots = sorted({posixpath.dirname(name) for name in info_members})
-        archive_stem = os.path.basename(archive_name)
-        if archive_stem.lower().endswith(".zip"):
-            archive_stem = archive_stem[:-4]
-        archive_stem = safe_name(archive_stem) if archive_stem else "Song"
+
+        # Duplicates are checked across the target playlist and the staging
+        # queue, then against songs accepted from this same archive.
+        records = song_records(playlist_path(playlist), "installed")
+        records += song_records(staging_path(playlist), "queued")
 
         for root in roots:
             prefix = root + "/" if root else ""
@@ -584,31 +700,64 @@ def import_zip(data, playlist, archive_name):
                     if not any(name.startswith(other) for other in nested)
                 ]
             files = [(info, name[len(prefix) :]) for info, name in files]
-            if not any(posixpath.basename(name).lower() == "info.dat" for _, name in files):
+            info_member = next(
+                ((info, name) for info, name in files if posixpath.basename(name).lower() == "info.dat"),
+                None,
+            )
+            if info_member is None:
                 continue
 
-            folder_name = (
-                archive_stem
-                if not root
-                else safe_name(posixpath.basename(root))
-            )
+            try:
+                with archive.open(info_member[0]) as f:
+                    info = json.loads(f.read().decode("utf-8-sig"))
+            except (ValueError, UnicodeDecodeError) as error:
+                raise ValueError(f"Invalid Info.dat in {archive_name}: {error}") from error
+            if not isinstance(info, dict):
+                raise ValueError(f"Invalid Info.dat in {archive_name}")
+
+            folder_name = archive_stem if not root else safe_name(posixpath.basename(root))
+            duplicate = duplicate_of(records, folder_name, archive_name, info)
+            if duplicate:
+                duplicates.append(
+                    {
+                        "file": os.path.basename(archive_name),
+                        "folder": duplicate["folder"],
+                        "status": duplicate["status"],
+                        "reason": duplicate["reason"],
+                    }
+                )
+                continue
+
             temp = tempfile.mkdtemp(prefix=".upload-", dir=destination_root)
             try:
-                for info, name in files:
+                for info_file, name in files:
                     target = os.path.join(temp, *name.split("/"))
                     os.makedirs(os.path.dirname(target), exist_ok=True)
-                    with archive.open(info) as src, open(target, "wb") as dst:
+                    with archive.open(info_file) as src, open(target, "wb") as dst:
                         shutil.copyfileobj(src, dst, 1 << 20)
                 if find_info(temp) is None:
                     raise ValueError(f"No Info.dat near {root or folder_name!r}")
                 final = unique_path(destination_root, folder_name)
                 os.rename(temp, final)
-                imported.append(os.path.basename(final))
             except Exception:
                 shutil.rmtree(temp, ignore_errors=True)
                 raise
 
-    return imported, warnings
+            folder = os.path.basename(final)
+            if staging:
+                queued.append(folder)
+            else:
+                installed.append(folder)
+            records.append(
+                {
+                    "folder": folder,
+                    "status": status,
+                    "key": map_key_from_name(folder),
+                    "fingerprint": song_fingerprint(info),
+                }
+            )
+
+    return installed, queued, duplicates, warnings
 
 
 def parse_multipart(body, content_type):
@@ -674,6 +823,102 @@ def game_running():
         if re.search(r"com\.beatgames\.beatsaber|Beat Saber", command):
             return True
     return False
+
+
+def migrate_staged():
+    """Move every queued song into its playlist. The caller holds LOCK.
+
+    A song that is already installed (for example copied there by hand while
+    the game ran) is dropped from staging instead of creating a second copy.
+    Returns (moved, removed duplicates, errors).
+    """
+    moved = []
+    removed = []
+    errors = []
+
+    try:
+        playlists = sorted(os.listdir(STAGING_DIR))
+    except OSError:
+        return moved, removed, errors
+
+    for playlist in playlists:
+        if playlist.startswith("."):
+            continue
+        stage = staging_path(playlist)
+        target = playlist_path(playlist)
+        if not os.path.isdir(stage):
+            continue
+        if not os.path.isdir(target):
+            errors.append(f"{playlist}: playlist no longer exists")
+            continue
+
+        installed = song_records(target, "installed")
+        for folder in sorted(os.listdir(stage)):
+            source = os.path.join(stage, folder)
+            if folder.startswith(".") or not os.path.isdir(source):
+                continue
+            info = load_info(source)
+            if info is None:
+                errors.append(f"{playlist}/{folder}: no Info.dat")
+                continue
+            duplicate = duplicate_of(installed, folder, folder, info)
+            if duplicate:
+                shutil.rmtree(source, ignore_errors=True)
+                removed.append((playlist, folder))
+                continue
+
+            destination = unique_path(target, folder)
+            try:
+                os.rename(source, destination)
+            except OSError:
+                try:
+                    shutil.move(source, destination)
+                except OSError as error:
+                    errors.append(f"{playlist}/{folder}: {error}")
+                    continue
+            moved.append((playlist, os.path.basename(destination)))
+            installed.append(
+                {
+                    "folder": os.path.basename(destination),
+                    "status": "installed",
+                    "key": map_key_from_name(destination),
+                    "fingerprint": song_fingerprint(info),
+                }
+            )
+
+        try:
+            os.rmdir(stage)
+        except OSError:
+            pass
+
+    try:
+        os.rmdir(STAGING_DIR)
+    except OSError:
+        pass
+    return moved, removed, errors
+
+
+def watch_game_state():
+    """Move queued songs whenever Beat Saber is not running.
+
+    Checking the state itself instead of only its falling edge also catches a
+    queued upload if the game started and stopped between two polls, and any
+    leftovers after a service restart.
+    """
+    while True:
+        time.sleep(2)
+        if game_running():
+            continue
+        with LOCK:
+            moved, removed, errors = migrate_staged()
+        if moved or removed:
+            print(
+                f"Beat Saber closed: moved {len(moved)} queued song(s), "
+                f"dropped {len(removed)} duplicate(s)",
+                flush=True,
+            )
+        for error in errors:
+            print(f"Queued song not moved: {error}", flush=True)
 
 
 def lan_address():
@@ -751,22 +996,26 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"ok": True})
             elif path == "/api/state":
                 with LOCK:
+                    playlists = list_playlists()
                     self.send_json(
                         {
                             "active": read_state().get("active"),
-                            "playlists": list_playlists(),
+                            "playlists": playlists,
                             "game_running": game_running(),
+                            "staged_total": sum(p["staged"] for p in playlists),
                             "address": lan_address(),
                             "port": self.server.server_address[1],
                             "data_dir": DATA_DIR,
+                            "staging_dir": STAGING_DIR,
                         }
                     )
             elif path == "/api/songs":
                 query = self.query()
                 playlist = query.get("playlist") or read_state().get("active")
                 disabled = query.get("disabled") == "1"
+                staged = query.get("staged") == "1"
                 with LOCK:
-                    self.send_json({"songs": list_songs(playlist, disabled)})
+                    self.send_json({"songs": list_songs(playlist, disabled, staged)})
             elif path in ("/api/song/audio", "/api/song/cover"):
                 self.serve_media(path.endswith("audio"))
             else:
@@ -824,6 +1073,7 @@ class Handler(BaseHTTPRequestHandler):
                         safe_name(query.get("playlist")),
                         query.get("folder"),
                         query.get("disabled") == "1",
+                        query.get("staged") == "1",
                     )
                 self.send_json({"ok": True})
             else:
@@ -844,24 +1094,45 @@ class Handler(BaseHTTPRequestHandler):
         if not files:
             raise ValueError("No files in the upload")
         imported = []
+        queued = []
+        duplicates = []
         warnings = []
+        staging = game_running()
         for filename, data in files:
             if not filename.lower().endswith(".zip"):
                 warnings.append(f"skipped {filename}: not a .zip")
                 continue
-            with LOCK:
-                names, skipped = import_zip(data, playlist, filename)
-            imported += names
-            warnings += skipped
-        self.send_json({"imported": imported, "warnings": warnings, "playlist": playlist})
+            try:
+                with LOCK:
+                    installed_now, queued_now, duplicates_now, warnings_now = import_zip(
+                        data, playlist, filename, staging
+                    )
+            except (OSError, ValueError, zipfile.BadZipFile) as error:
+                warnings.append(f"{filename}: {error}")
+                continue
+            imported += installed_now
+            queued += queued_now
+            duplicates += duplicates_now
+            warnings += warnings_now
+        self.send_json(
+            {
+                "imported": imported,
+                "queued": queued,
+                "duplicates": duplicates,
+                "warnings": warnings,
+                "playlist": playlist,
+                "game_running": staging,
+            }
+        )
 
     def serve_media(self, audio):
         query = self.query()
         playlist = safe_name(query.get("playlist"))
         disabled = query.get("disabled") == "1"
+        staged = query.get("staged") == "1"
         folder = query.get("folder")
         with LOCK:
-            path = song_dir(playlist, folder, disabled)
+            path = song_dir(playlist, folder, disabled, staged)
             info = load_info(path)
             if info is None:
                 raise ValueError("Song has no Info.dat")
@@ -983,6 +1254,9 @@ main { padding:16px 20px 120px; }
 .diff-other { background:#4b5563; border-color:#6b7280; }
 .actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:auto; padding-top:6px; }
 .actions button { padding:4px 9px; font-size:12px; }
+.card.pending { border-color:#7a5a00; }
+.pending-badge { font-size:11px; font-weight:600; color:#ffd166; background:#3a2a00; border:1px solid #7a5a00; border-radius:6px; padding:4px 7px; text-align:center; }
+.pending-hint { color:#ffd166; font-size:12px; font-weight:400; }
 #status { color:var(--dim); font-size:12px; }
 #status.error { color:var(--bad); }
 #status.ok { color:var(--ok); }
@@ -1012,6 +1286,10 @@ main { padding:16px 20px 120px; }
 </header>
 <main>
   <div id="songs" class="grid"></div>
+  <div class="section" id="pending-section" style="display:none">
+    <h2>Pending <span class="pending-hint">(will be moved after Beat Saber closes)</span> <span id="pending-count"></span></h2>
+    <div id="pending" class="grid"></div>
+  </div>
   <div class="section">
     <h2>Disabled tracks <span id="disabled-count"></span></h2>
     <div id="disabled" class="grid"></div>
@@ -1021,7 +1299,7 @@ main { padding:16px 20px 120px; }
 <script>
 let state = { playlists: [], active: null };
 let selected = null;
-let disabledMode = false;
+let statusHoldUntil = 0;
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1046,10 +1324,11 @@ function difficultyInfo(name) {
   return DIFFICULTIES[difficultyKey(name)] || { label: String(name ?? ''), cls: 'diff-other' };
 }
 
-function setStatus(text, kind) {
+function setStatus(text, kind, holdMs = 0) {
   const el = $('status');
   el.textContent = text || '';
   el.className = kind || '';
+  statusHoldUntil = holdMs ? Date.now() + holdMs : 0;
 }
 
 async function api(path, options) {
@@ -1060,15 +1339,27 @@ async function api(path, options) {
   return body;
 }
 
+const GAME_WARNING = 'Beat Saber is running: uploads are queued; switching, disabling and deleting wait until it closes.';
+
 async function loadState() {
+  const before = JSON.stringify([state.playlists, state.game_running]);
+  const stagedBefore = state.staged_total || 0;
   state = await api('/api/state');
+  const changed = JSON.stringify([state.playlists, state.game_running]) !== before;
   if (!state.playlists.some(p => p.name === selected)) {
     selected = state.active || (state.playlists[0] && state.playlists[0].name) || null;
   }
   $('where').textContent = state.address && state.port ? `· ${state.address}:${state.port}` : '';
   renderPlaylists();
   renderUploadTarget();
-  if (state.game_running) setStatus('Beat Saber is running: playlists and songs cannot be moved until it is closed.', 'error');
+  if (state.game_running) {
+    if (Date.now() > statusHoldUntil) setStatus(GAME_WARNING, 'error');
+  } else if (stagedBefore > 0 && !state.staged_total && Date.now() > statusHoldUntil) {
+    setStatus('Queued uploads are now installed.', 'ok');
+  } else if ($('status').textContent === GAME_WARNING) {
+    setStatus('', '');
+  }
+  return changed;
 }
 
 function renderPlaylists() {
@@ -1077,13 +1368,15 @@ function renderPlaylists() {
   for (const p of state.playlists) {
     const b = document.createElement('button');
     b.className = 'playlist' + (p.name === selected ? ' active' : '');
-    b.textContent = `${p.active ? '● ' : ''}${p.name} (${p.songs})`;
+    b.textContent = `${p.active ? '● ' : ''}${p.name} (${p.songs})${p.staged ? ` +${p.staged} pending` : ''}`;
+    b.title = p.staged ? `${p.staged} queued upload(s), moved when Beat Saber closes` : '';
     b.onclick = () => { selected = p.name; renderPlaylists(); loadSongs(); renderUploadTarget(); };
     el.appendChild(b);
   }
   const playlist = state.playlists.find(p => p.name === selected);
-  $('activate-playlist').disabled = !playlist || playlist.active;
-  $('delete-playlist').disabled = !playlist || playlist.active || playlist.songs > 0 || playlist.disabled > 0;
+  $('activate-playlist').disabled = !playlist || playlist.active || state.game_running;
+  $('delete-playlist').disabled = !playlist || playlist.active || playlist.songs > 0
+    || playlist.disabled > 0 || playlist.staged > 0;
 }
 
 function renderUploadTarget() {
@@ -1091,30 +1384,48 @@ function renderUploadTarget() {
 }
 
 async function loadSongs() {
-  if (!selected) { $('songs').innerHTML = '<div class="empty">No playlist selected</div>'; $('disabled').innerHTML = ''; return; }
-  const [enabled, disabled] = await Promise.all([
+  if (!selected) {
+    $('songs').innerHTML = '<div class="empty">No playlist selected</div>';
+    $('disabled').innerHTML = '';
+    $('pending').innerHTML = '';
+    $('pending-section').style.display = 'none';
+    return;
+  }
+  const [enabled, disabled, staged] = await Promise.all([
     api(`/api/songs?playlist=${encodeURIComponent(selected)}`),
     api(`/api/songs?playlist=${encodeURIComponent(selected)}&disabled=1`),
+    api(`/api/songs?playlist=${encodeURIComponent(selected)}&staged=1`),
   ]);
-  renderSongs(enabled.songs, false);
-  renderSongs(disabled.songs, true);
+  renderSongs(enabled.songs, {disabled: false, staged: false});
+  renderSongs(disabled.songs, {disabled: true, staged: false});
+  renderSongs(staged.songs, {disabled: false, staged: true});
   $('disabled-count').textContent = `(${disabled.songs.length})`;
+  $('pending-count').textContent = `(${staged.songs.length})`;
+  $('pending-section').style.display = staged.songs.length ? '' : 'none';
 }
 
-function renderSongs(songs, disabled) {
-  const el = $(disabled ? 'disabled' : 'songs');
+function renderSongs(songs, options) {
+  const el = $(options.staged ? 'pending' : options.disabled ? 'disabled' : 'songs');
   if (!songs.length) {
-    el.innerHTML = disabled ? '<div class="empty">No disabled tracks</div>' : '<div class="empty">No songs in this playlist</div>';
+    if (options.staged) {
+      el.innerHTML = '';
+    } else {
+      el.innerHTML = options.disabled
+        ? '<div class="empty">No disabled tracks</div>'
+        : '<div class="empty">No songs in this playlist</div>';
+    }
     return;
   }
   el.innerHTML = '';
-  for (const song of songs) el.appendChild(songCard(song, disabled));
+  for (const song of songs) el.appendChild(songCard(song, options));
 }
 
-function songCard(song, disabled) {
+function songCard(song, options) {
+  const {disabled, staged} = options;
   const card = document.createElement('div');
-  card.className = 'card';
-  const q = `playlist=${encodeURIComponent(song.playlist)}&folder=${encodeURIComponent(song.folder)}&disabled=${disabled ? 1 : 0}`;
+  card.className = 'card' + (staged ? ' pending' : '');
+  const q = `playlist=${encodeURIComponent(song.playlist)}&folder=${encodeURIComponent(song.folder)}`
+    + `&disabled=${disabled ? 1 : 0}&staged=${staged ? 1 : 0}`;
   const diff = (song.difficulties || []).flatMap(d => d.difficulties.map(x => ({
     characteristic: d.characteristic,
     name: x,
@@ -1123,6 +1434,7 @@ function songCard(song, disabled) {
   card.innerHTML = `
     ${song.cover ? `<img loading="lazy" src="/api/song/cover?${q}" alt="">` : '<img alt="">'}
     <div class="body">
+      ${staged ? '<div class="pending-badge">Pending (will be moved after Beat Saber closes)</div>' : ''}
       <div class="title">${esc(song.title)}</div>
       <div class="meta">${esc(song.artist || 'Unknown artist')}${song.mapper ? ' · mapped by ' + esc(song.mapper) : ''}</div>
       <div class="meta">${song.bpm ? song.bpm + ' BPM' : ''}${song.bpm && song.duration ? ' · ' : ''}${song.duration ? fmtTime(song.duration) : ''}</div>
@@ -1137,9 +1449,11 @@ function songCard(song, disabled) {
     b.onclick = onClick;
     actions.appendChild(b);
   };
-  if (song.audio) button('Preview', () => preview({...song, disabled}));
-  button(disabled ? 'Enable' : 'Disable', () => setDisabled(song.playlist, song.folder, !disabled));
-  button('Delete', () => removeSong(song.playlist, song.folder, disabled), true);
+  if (song.audio) button('Preview', () => preview({...song, disabled, staged}));
+  if (!staged) {
+    button(disabled ? 'Enable' : 'Disable', () => setDisabled(song.playlist, song.folder, !disabled));
+  }
+  button(staged ? 'Cancel upload' : 'Delete', () => removeSong(song.playlist, song.folder, disabled, staged), true);
   return card;
 }
 
@@ -1186,7 +1500,16 @@ async function upload() {
   try {
     const res = await api(`/api/upload?playlist=${encodeURIComponent(selected)}`, { method: 'POST', body: form });
     input.value = '';
-    setStatus(`Imported ${res.imported.length}: ${res.imported.join(', ')}${res.warnings.length ? ' — ' + res.warnings.join('; ') : ''}`, 'ok');
+    const messages = [];
+    if (res.imported.length) messages.push(`Installed ${res.imported.length}: ${res.imported.join(', ')}`);
+    if (res.queued.length) messages.push(`Queued ${res.queued.length} (moved after Beat Saber closes): ${res.queued.join(', ')}`);
+    if (res.duplicates.length) {
+      const dupes = res.duplicates.map(d => `${d.folder} (${d.status === 'queued' ? 'already queued' : 'already installed'})`);
+      messages.push(`Skipped duplicates: ${dupes.join(', ')}`);
+    }
+    if (res.warnings.length) messages.push(res.warnings.join('; '));
+    if (!messages.length) messages.push('Nothing imported');
+    setStatus(messages.join(' · '), res.duplicates.length || res.warnings.length ? 'error' : 'ok', 15000);
     await loadState(); renderPlaylists(); await loadSongs();
   } catch (e) { setStatus(e.message, 'error'); }
 }
@@ -1202,17 +1525,20 @@ async function setDisabled(playlist, folder, disable) {
   } catch (e) { setStatus(e.message, 'error'); }
 }
 
-async function removeSong(playlist, folder, disabled) {
-  if (!confirm(`Permanently delete ${folder}?`)) return;
+async function removeSong(playlist, folder, disabled, staged) {
+  if (!confirm(staged ? `Remove the queued upload ${folder}?` : `Permanently delete ${folder}?`)) return;
   try {
-    await api(`/api/songs?playlist=${encodeURIComponent(playlist)}&folder=${encodeURIComponent(folder)}&disabled=${disabled ? 1 : 0}`, { method: 'DELETE' });
-    setStatus(`Deleted ${folder}`, 'ok');
+    const query = `playlist=${encodeURIComponent(playlist)}&folder=${encodeURIComponent(folder)}`
+      + `&disabled=${disabled ? 1 : 0}&staged=${staged ? 1 : 0}`;
+    await api(`/api/songs?${query}`, { method: 'DELETE' });
+    setStatus(staged ? `Removed queued upload ${folder}` : `Deleted ${folder}`, 'ok');
     await loadState(); renderPlaylists(); await loadSongs();
   } catch (e) { setStatus(e.message, 'error'); }
 }
 
 function preview(song) {
-  const q = `playlist=${encodeURIComponent(song.playlist)}&folder=${encodeURIComponent(song.folder)}&disabled=${song.disabled ? 1 : 0}`;
+  const q = `playlist=${encodeURIComponent(song.playlist)}&folder=${encodeURIComponent(song.folder)}`
+    + `&disabled=${song.disabled ? 1 : 0}&staged=${song.staged ? 1 : 0}`;
   const player = $('player');
   const audio = $('audio');
   $('player-name').textContent = `${song.title} — ${song.artist}`;
@@ -1237,7 +1563,11 @@ async function boot() {
     await loadSongs();
   } catch (e) { setStatus(e.message, 'error'); }
   setInterval(async () => {
-    try { await loadState(); } catch {}
+    try {
+      // A queued upload is moved when Beat Saber closes; the playlist counts
+      // change then, so refresh the cards too.
+      if (await loadState()) await loadSongs();
+    } catch {}
   }, 5000);
 }
 boot();
@@ -1270,15 +1600,32 @@ def main():
     try:
         with LOCK:
             ensure_layout()
+            # A previous run may have queued songs and stopped while the game
+            # was open; install them now if it is closed.
+            if not game_running():
+                moved, removed, errors = migrate_staged()
+            else:
+                moved, removed, errors = [], [], []
     except Exception as error:
         print(f"Could not prepare {DATA_DIR}: {error}", file=sys.stderr)
         return 2
+
+    if moved or removed:
+        print(
+            f"Startup: moved {len(moved)} queued song(s), dropped {len(removed)} duplicate(s)",
+            flush=True,
+        )
+    for error in errors:
+        print(f"Queued song not moved: {error}", flush=True)
+
+    threading.Thread(target=watch_game_state, name="beat-saber-watch", daemon=True).start()
 
     server = ThreadingHTTPServer((args.bind, args.port), Handler)
     server.daemon_threads = True
     address = lan_address()
     print(
         f"Beat Saber songs: {DATA_DIR}\n"
+        f"Staging: {STAGING_DIR}\n"
         f"Playing from http://{address}:{args.port}/ (also http://{args.bind}:{args.port}/)",
         flush=True,
     )

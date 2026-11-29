@@ -70,16 +70,20 @@ directory is the active path:
     CustomLevels            -> symlink, the active playlist
     CustomLevels.playlists/<playlist>/<song>/
     CustomLevels.disabled/<playlist>/<song>/
+    CustomLevels.staging/<playlist>/<song>/
 ```
 
-The playlists and disabled stores are siblings of the active path, on the same
-filesystem, so:
+The playlists, disabled and staging stores are siblings of the active path, on
+the same filesystem, so:
 
 - switching playlists repoints `CustomLevels` with `os.replace` on a symlink
   (atomic and zero-copy);
 - disabling a song renames its folder into `CustomLevels.disabled` and enabling
   renames it back;
-- deleting a song removes its folder.
+- deleting a song removes its folder;
+- uploading while Beat Saber runs renames the extracted song into
+  `CustomLevels.staging`; the watcher renames it into the playlist once the
+  game exits, so nothing is copied.
 
 On the first start, a real (non-symlink) `CustomLevels` is adopted as the
 `Default` playlist: its entries are renamed into
@@ -116,32 +120,49 @@ position, a WAV header, or `ffprobe` as a fallback.
 
 The web page (`http://<headset-ip>:8099/`) has:
 
-- playlist buttons with song counts and a dot on the active one; **Create
-  playlist**, **Make active** (instant switch) and **Delete playlist** (only
-  empty, non-active playlists);
+- playlist buttons with song counts, a pending count while uploads are queued,
+  and a dot on the active one; **Create playlist**, **Make active** (instant
+  switch; disabled while the game runs) and **Delete playlist** (only empty,
+  non-active playlists);
 - an upload control that accepts one or more `.zip` files; flat BeatSaver zips
   become one folder named after the archive, nested/multi-song zips keep their
   top-level folder, and path traversal, symlink entries and `__MACOSX` are
   rejected (256 MB per request, 1 GB unpacked);
+- while Beat Saber is running, uploads are extracted into the staging queue
+  instead of being rejected. They appear in a **Pending (will be moved after
+  Beat Saber closes)** section with that badge, plus **Preview** and **Cancel
+  upload**; the playlist button shows `+N pending`. Switching, disabling,
+  enabling and deleting installed/disabled songs stay locked until the game
+  closes. A watcher moves queued songs into their playlist as soon as the game
+  exits (and at startup after a crash, if the game is closed);
 - a card per song with cover, title, artist/mapper, BPM/duration, difficulty
   chips, **Preview** (starts at the preview offset in a shared player),
   **Disable** / **Enable** and **Delete** (with a confirmation);
 - a Disabled tracks section for the selected playlist.
 
+Before a zip is extracted, the service checks for duplicates in the target
+playlist and in its staging queue. A song is the same when the folder or zip
+name matches (case and whitespace insensitive), when the BeatSaver key prefix
+matches (`291b9 ...`), or when the normalized `_songName` +
+`_songAuthorName` + `_levelAuthorName` (v4 `song.title` / `song.author` /
+`song.mappers`) match. A duplicate is never extracted a second time; the
+upload response and the page report it as **already installed** or **already
+queued**. Duplicates inside one archive are caught the same way.
+
 The JSON API used by the page:
 
 | Method | Path | Body / query |
 | --- | --- | --- |
-| GET | `/api/state` | active playlist, playlists, game_running, address, port, data_dir |
-| GET | `/api/songs` | `playlist`, optional `disabled=1` |
+| GET | `/api/state` | active playlist, playlists (songs/disabled/staged), game_running, staged_total, staging_dir, address, port, data_dir |
+| GET | `/api/songs` | `playlist`, optional `disabled=1` or `staged=1` |
 | POST | `/api/playlists` | `{name}` |
 | POST | `/api/playlists/switch` | `{name}` |
 | DELETE | `/api/playlists` | `?name=` |
-| POST | `/api/upload` | multipart `file` (one or more), `?playlist=` |
+| POST | `/api/upload` | multipart `file` (one or more), `?playlist=`; returns `imported`, `queued`, `duplicates`, `warnings`, `game_running` |
 | POST | `/api/songs/disable` | `{playlist, folder}` |
 | POST | `/api/songs/enable` | `{playlist, folder}` |
-| DELETE | `/api/songs` | `?playlist=&folder=&disabled=0|1` |
-| GET | `/api/song/audio` | `?playlist=&folder=&disabled=0|1` |
+| DELETE | `/api/songs` | `?playlist=&folder=&disabled=0|1&staged=0|1` |
+| GET | `/api/song/audio` | `?playlist=&folder=&disabled=0|1&staged=0|1` |
 | GET | `/api/song/cover` | same |
 | GET | `/api/health` | `{"ok":true}` |
 
@@ -185,6 +206,17 @@ systemctl --user daemon-reload
 - Firefox loaded a `.egg` preview (`audio/ogg`, duration 92.6 s) and the page
   rendered the covers and cards; the static page and API were also checked with
   `curl`.
+- With Beat Saber actually running, a zip uploaded to a new `QueueTest`
+  playlist returned `queued` and appeared under **Pending (will be moved after
+  Beat Saber closes)** with that badge; the same zip again returned a
+  `queued` duplicate, and `The Phoenix` uploaded to `Test` returned an
+  `installed` duplicate. The queued upload was canceled and `QueueTest`
+  removed afterwards.
+- A fake game process was used locally to let the watcher see the transition:
+  queued songs moved into the playlist on exit, a service restart with the
+  game closed migrated leftovers, and a renamed zip (same Info.dat metadata)
+  was rejected by the metadata check while a different zip with the same
+  BeatSaver key prefix was rejected by the key check.
 - The services backend reports `Beat Saber songs` active at
   `http://10.247.207.128:8099` and `Room floor estimate` active with no
   address (both units were verified with `systemctl --user show`); Start, Stop
@@ -201,4 +233,5 @@ systemctl --user daemon-reload
 - The active path is still a symlink to a playlist. To go back to a plain
   directory, stop the manager, move the wanted song folders out of
   `CustomLevels.playlists/<playlist>` into a real `CustomLevels` directory, and
-  remove the symlink. No song data is ever rewritten by the manager.
+  remove the symlink. Remove `CustomLevels.staging` if a queued upload is still
+  waiting. No song data is ever rewritten by the manager.
