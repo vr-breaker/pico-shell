@@ -23,6 +23,7 @@
 #include <entt/fwd.hpp>
 #include <filesystem>
 #include <memory>
+#include <vector>
 #include <optional>
 #include <glm/glm.hpp>
 #include <magic_enum_containers.hpp>
@@ -39,7 +40,8 @@ struct material;
 struct controller_battery_bar
 {
 	entt::entity root = entt::null;
-	entt::entity fill = entt::null;
+	// The fill is split into small curved slivers; the first N/level of them show.
+	std::vector<entt::entity> segments;
 	std::shared_ptr<renderer::material> fill_material;
 	int shown_level = -2;
 };

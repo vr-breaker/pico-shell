@@ -217,16 +217,11 @@ void add_battery_bar(scene & scene, entt::entity controller, bool right, control
 	// Flush with the bottom bevel, on the power button's cover.
 	node.position = glm::vec3(0.00814f * sx, -0.02080f, 0.07060f) + normal * 0.0015f;
 	node.orientation = glm::quat_cast(glm::mat3(long_axis, up_axis, normal));
-	node.scale = glm::vec3(0.0140f, 0.0026f, 0.0006f);
 	node.visible = false;
 
 	bar.root = root;
-	bar.fill = find_node_by_name(scene.world, "battery_fill", root);
-
-	auto & fill_node = scene.world.get<components::node>(bar.fill);
-	// The mesh is shared between both hands; give each bar its own material.
-	fill_node.mesh = std::make_shared<renderer::mesh>(*fill_node.mesh);
-	fill_node.mesh->primitives[0].material_ = scene.create_material([](renderer::material & material) {
+	// The fill's geometry is already in meters (24 curved slivers, x -7..7 mm).
+	bar.fill_material = scene.create_material([](renderer::material & material) {
 		material.name = "battery-fill";
 		material.staging.base_color_factor = glm::vec4(0.15f, 1.f, 0.35f, 1.f);
 		material.staging.base_emissive_factor = glm::vec4(0.1f, 0.7f, 0.25f, 1.f);
@@ -235,7 +230,28 @@ void add_battery_bar(scene & scene, entt::entity controller, bool right, control
 		material.double_sided = false;
 		material.blend_enable = false;
 	});
-	bar.fill_material = fill_node.mesh->primitives[0].material_;
+	bar.segments.clear();
+	for (int i = 0; i < 24; i++)
+	{
+		char name[32];
+		snprintf(name, sizeof(name), "battery_fill_%02d", i);
+		entt::entity segment = entt::null;
+		try
+		{
+			segment = find_node_by_name(scene.world, name, root);
+		}
+		catch (...)
+		{
+			continue;
+		}
+		auto & segment_node = scene.world.get<components::node>(segment);
+		// The meshes are shared between both hands; give each hand its own copy
+		// so the fill colour can differ.
+		segment_node.mesh = std::make_shared<renderer::mesh>(*segment_node.mesh);
+		segment_node.mesh->primitives[0].material_ = bar.fill_material;
+		segment_node.visible = false;
+		bar.segments.push_back(segment);
+	}
 }
 
 void update_battery_bar(entt::registry & scene, controller_battery_bar & bar, int level)
@@ -252,12 +268,14 @@ void update_battery_bar(entt::registry & scene, controller_battery_bar & bar, in
 	}
 	root.visible = true;
 
+	const int count = (int)bar.segments.size();
+	const int lit = (std::clamp(level, 0, 100) * count + 50) / 100;
+	for (int i = 0; i < count; i++)
+		scene.get<components::node>(bar.segments[i]).visible = i < lit;
+
 	if (level == bar.shown_level)
 		return;
 	bar.shown_level = level;
-
-	auto & fill = scene.get<components::node>(bar.fill);
-	fill.scale.x = std::clamp(level / 100.f, 0.f, 1.f);
 
 	glm::vec3 rgb;
 	if (level <= 20)
