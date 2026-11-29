@@ -105,6 +105,8 @@ APP_SETTINGS.CLICK_FREEZE_TIME_MS,Click freeze time (ms),Slider/numeric input in
 APP_SETTINGS.CLICK_FREEZE_TIME_MS_HELP,Helps with double-click precision,Tooltip for the click freeze time setting.
 APP_SETTINGS.CLOCK_12H,12-hour clock,Checkbox label in Settings > Look & Feel tab. Toggles between 12-hour and 24-hour time display.
 APP_SETTINGS.CONTROLS,Controls,Category header in Settings. Groups input/controller-related settings.
+APP_SETTINGS.CONTROLLER_PAIRING,Controller pairing,Button label in Settings > Controls. Opens the window that pairs and unpairs the PICO 4 controllers.
+APP_SETTINGS.CONTROLLER_PAIRING_HELP,Pair or unpair a controller,Tooltip explaining the controller pairing button.
 APP_SETTINGS.DELETE_ALL_CONFIGS,Wipe configuration,Button label in Settings > Troubleshooting tab. Removes all configuration files from conf.d.
 APP_SETTINGS.DELETE_ALL_CONFIGS_HELP,Remove all configuration files from conf.d,Tooltip explaining the Wipe configuration button.
 APP_SETTINGS.DOUBLE_CURSOR_FIX,Double cursor fix,Checkbox label in Settings > Miscellaneous tab. Enables a workaround for systems that show two cursors.

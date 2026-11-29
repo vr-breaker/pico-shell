@@ -90,6 +90,63 @@ pub struct ControllerBattery {
 	pub right: Option<BatteryState>,
 }
 
+/// One controller of the PICO 4, as the pairing menu names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControllerSide {
+	Left,
+	Right,
+}
+
+impl ControllerSide {
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Left => "left",
+			Self::Right => "right",
+		}
+	}
+
+	pub const fn title(self) -> &'static str {
+		match self {
+			Self::Left => "Left",
+			Self::Right => "Right",
+		}
+	}
+
+	pub const fn other(self) -> Self {
+		match self {
+			Self::Left => Self::Right,
+			Self::Right => Self::Left,
+		}
+	}
+}
+
+/// What the controller pairing menu asks the backend to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControllerPairingAction {
+	/// Listen for whichever controller is missing; both when none is connected.
+	StartScan,
+	Pair(ControllerSide),
+	Unpair(ControllerSide),
+	Stop,
+}
+
+/// The controllers' binding state and the pairing in progress.
+#[derive(Clone, Default)]
+pub struct ControllerPairingState {
+	/// The runtime's pairing socket answered; false on other hardware, or before it starts.
+	pub available: bool,
+	pub left_connected: bool,
+	pub right_connected: bool,
+	pub left_serial: Option<String>,
+	pub right_serial: Option<String>,
+	/// The controller the station is listening for, or `None`.
+	pub pairing: Option<ControllerSide>,
+	/// A scan for both controllers is running.
+	pub scanning: bool,
+	/// What the menu shows under the buttons.
+	pub message: String,
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct HmdStats {
 	pub rotations_rad: f32, // total raw in radians
@@ -107,6 +164,8 @@ pub enum ShellRequest {
 	PowerMenu,
 	/// A PC asks for its pairing PIN
 	Pairing,
+	/// No controller was connected at startup: open the controller pairing window and scan.
+	ControllerPairing,
 }
 
 #[derive(Default)]
@@ -195,6 +254,12 @@ pub trait DashInterface<T> {
 	fn controller_battery(&mut self, _data: &mut T) -> ControllerBattery {
 		ControllerBattery::default()
 	}
+	/// The controllers' binding state and the pairing in progress.
+	fn controller_pairing(&mut self, _data: &mut T) -> ControllerPairingState {
+		ControllerPairingState::default()
+	}
+	/// Pair, unpair or stop scanning for a controller.
+	fn controller_pairing_action(&mut self, _data: &mut T, _action: ControllerPairingAction) {}
 	/// Ask the runtime for another display refresh rate. Applied by the render
 	/// thread, so the menu keeps showing the current rate until it takes effect.
 	fn display_refresh_rate_set(&mut self, _data: &mut T, _rate_hz: f32) {}

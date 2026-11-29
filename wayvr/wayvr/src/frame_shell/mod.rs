@@ -123,6 +123,8 @@ pub static PIN: Mutex<String> = Mutex::new(String::new());
 /// Requests for the dashboard (power menu, pairing) and whether to bring it up for them
 static POWER_MENU_REQUEST: AtomicBool = AtomicBool::new(false);
 static PAIRING_REQUEST: AtomicBool = AtomicBool::new(false);
+/// A controller pairing window for a start with no controllers connected.
+pub static CONTROLLER_PAIRING_REQUEST: AtomicBool = AtomicBool::new(false);
 static SHOW_DASHBOARD: AtomicBool = AtomicBool::new(false);
 /// An application to start on a PC once connected to it: (host, app id, name)
 static PENDING_LAUNCH: Mutex<VecDeque<(String, String, String)>> = Mutex::new(VecDeque::new());

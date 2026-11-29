@@ -125,6 +125,8 @@
 		"CLICK_FREEZE_TIME_MS_HELP": "提高双击精度",
 		"CLOCK_12H": "12 小时制",
 		"CONTROLS": "控制",
+		"CONTROLLER_PAIRING": "Controller pairing",
+		"CONTROLLER_PAIRING_HELP": "Pair or unpair a controller",
 		"DELETE_ALL_CONFIGS": "重置配置",
 		"DELETE_ALL_CONFIGS_HELP": "删除 conf.d 中的所有配置文件",
 		"DOUBLE_CURSOR_FIX": "双光标修复",

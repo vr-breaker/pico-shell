@@ -125,6 +125,8 @@
 		"CLICK_FREEZE_TIME_MS_HELP": "Ułatwia precyzję dwukliku",
 		"CLOCK_12H": "Zegar 12-godzinny",
 		"CONTROLS": "Sterowanie",
+		"CONTROLLER_PAIRING": "Controller pairing",
+		"CONTROLLER_PAIRING_HELP": "Pair or unpair a controller",
 		"DELETE_ALL_CONFIGS": "Wyczyść konfigurację",
 		"DELETE_ALL_CONFIGS_HELP": "Usuń wszystkie pliki konfiguracyjne z conf.d",
 		"DOUBLE_CURSOR_FIX": "Poprawka podwójnego kursora",

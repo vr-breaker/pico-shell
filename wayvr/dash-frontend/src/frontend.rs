@@ -25,7 +25,10 @@ use wlx_common::{
 	async_executor::AsyncExecutor,
 	frame_power,
 	audio,
-	dash_interface::{AudioControl, BoxDashInterface, ConfigChangeKind, DashPlayspaceTask, ShellRequest},
+	dash_interface::{
+		AudioControl, BoxDashInterface, ConfigChangeKind, ControllerPairingAction, ControllerSide,
+		DashPlayspaceTask, ShellRequest,
+	},
 	locale::WayVRLangProvider,
 	palette::load_palette,
 	timestep::{self, Timestep},
@@ -96,6 +99,12 @@ pub struct Frontend<T> {
 	window_battery: WguiWindow,
 	menu_battery: Option<ParserState>,
 	battery_updated: Option<std::time::Instant>,
+	window_controllers: WguiWindow,
+	menu_controllers: Option<ParserState>,
+	controllers_updated: Option<std::time::Instant>,
+	/// The controller window was opened because no controller was connected: stop scanning
+	/// when it closes.
+	controllers_auto: bool,
 	window_ipd: WguiWindow,
 	menu_ipd: Option<ParserState>,
 	ipd_updated: Option<std::time::Instant>,
@@ -157,6 +166,11 @@ pub enum FrontendTask {
 	ShowPowerMenu,
 	ShowPlayspaceMenu,
 	ShowBatteryMenu,
+	ShowControllerMenu {
+		/// Start scanning as soon as the window opens.
+		auto: bool,
+	},
+	ControllerPairing(ControllerPairingAction),
 	ShowIpdMenu,
 	SetIpd(f32),
 	NudgeIpd(f32),
@@ -253,6 +267,10 @@ impl<T: 'static> Frontend<T> {
 			window_battery: WguiWindow::default(),
 			menu_battery: None,
 			battery_updated: None,
+			window_controllers: WguiWindow::default(),
+			menu_controllers: None,
+			controllers_updated: None,
+			controllers_auto: false,
 			window_ipd: WguiWindow::default(),
 			menu_ipd: None,
 			ipd_updated: None,
@@ -299,6 +317,9 @@ impl<T: 'static> Frontend<T> {
 		match self.interface.shell_request(params.data) {
 			Some(ShellRequest::PowerMenu) => self.tasks.push(FrontendTask::ShowPowerMenu),
 			Some(ShellRequest::Pairing) => self.tasks.push(FrontendTask::SetTab(TabType::Wivrn)),
+			Some(ShellRequest::ControllerPairing) => {
+				self.tasks.push(FrontendTask::ShowControllerMenu { auto: true })
+			}
 			None => {}
 		}
 
@@ -318,6 +339,7 @@ impl<T: 'static> Frontend<T> {
 
 		self.update_playspace_menu(params.data)?;
 		self.update_battery_menu(params.data)?;
+		self.update_controller_menu(params.data)?;
 		self.update_ipd_menu(params.data)?;
 		self.update_audio_menu(params.data)?;
 
@@ -460,6 +482,13 @@ impl<T: 'static> Frontend<T> {
 			}
 			FrontendTask::ShowPowerMenu => self.action_show_power_menu()?,
 			FrontendTask::ShowBatteryMenu => self.action_show_battery_menu(params.data)?,
+			FrontendTask::ShowControllerMenu { auto } => {
+				self.action_show_controller_menu(params.data, auto)?
+			}
+			FrontendTask::ControllerPairing(action) => {
+				self.interface.controller_pairing_action(params.data, action);
+				self.controllers_updated = None;
+			}
 			FrontendTask::ShowIpdMenu => self.action_show_ipd_menu(params.data)?,
 			FrontendTask::SetIpd(mm) => self.action_set_ipd(params.data, mm),
 			FrontendTask::NudgeIpd(delta) => self.action_nudge_ipd(delta),
@@ -733,6 +762,7 @@ impl<T: 'static> Frontend<T> {
 		self.window_power.close();
 		self.window_playspace.close();
 		self.window_battery.close();
+		self.window_controllers.close();
 		self.window_ipd.close();
 		window.open(&mut WguiWindowParams {
 			position: Vec2::new(64.0, 64.0),
@@ -972,6 +1002,150 @@ impl<T: 'static> Frontend<T> {
 		Ok(())
 	}
 
+	fn action_show_controller_menu(&mut self, data: &mut T, auto: bool) -> anyhow::Result<()> {
+		let state = self.open_shell_menu(
+			&self.window_controllers.clone(),
+			"Controllers",
+			"gui/view/controller_menu.xml",
+		)?;
+		for (id, action) in [
+			("pair_left", ControllerPairingAction::Pair(ControllerSide::Left)),
+			("unpair_left", ControllerPairingAction::Unpair(ControllerSide::Left)),
+			("pair_right", ControllerPairingAction::Pair(ControllerSide::Right)),
+			("unpair_right", ControllerPairingAction::Unpair(ControllerSide::Right)),
+			("scan", ControllerPairingAction::StartScan),
+			("stop", ControllerPairingAction::Stop),
+		] {
+			self.tasks
+				.handle_button(&state.fetch_component_as::<ComponentButton>(id)?, FrontendTask::ControllerPairing(action));
+		}
+		self.menu_controllers = Some(state);
+		self.controllers_auto = auto;
+		self.controllers_updated = None;
+		if auto {
+			// The startup window scans as soon as it opens; pairing needs no confirmation.
+			self.interface.controller_pairing_action(data, ControllerPairingAction::StartScan);
+		}
+		self.update_controller_menu(data)
+	}
+
+	/// The controllers' binding state, refreshed twice a second while the menu is open.
+	fn update_controller_menu(&mut self, data: &mut T) -> anyhow::Result<()> {
+		if self.menu_controllers.is_some() && !self.window_controllers.is_open() {
+			self.menu_controllers = None;
+			if self.controllers_auto {
+				self.controllers_auto = false;
+				self
+					.interface
+					.controller_pairing_action(data, ControllerPairingAction::Stop);
+			}
+			return Ok(());
+		}
+		let Some(state) = &mut self.menu_controllers else {
+			return Ok(());
+		};
+		if self
+			.controllers_updated
+			.is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(500))
+		{
+			return Ok(());
+		}
+		self.controllers_updated = Some(std::time::Instant::now());
+
+		let pairing = self.interface.controller_pairing(data);
+		let status_text = |side: ControllerSide, connected: bool, serial: &Option<String>| {
+			if connected {
+				serial.as_ref().map_or_else(
+					|| format!("{}: connected", side.title()),
+					|serial| format!("{}: connected  ({serial})", side.title()),
+				)
+			} else if pairing.pairing == Some(side) {
+				format!("{}: pairing…", side.title())
+			} else {
+				format!("{}: not connected", side.title())
+			}
+		};
+		for (id, side, connected, serial) in [
+			(
+				"left_status",
+				ControllerSide::Left,
+				pairing.left_connected,
+				&pairing.left_serial,
+			),
+			(
+				"right_status",
+				ControllerSide::Right,
+				pairing.right_connected,
+				&pairing.right_serial,
+			),
+		] {
+			if let Ok(label) = state.fetch_widget(&self.layout.state, id) {
+				let color = if connected {
+					BATTERY_OK
+				} else if pairing.pairing == Some(side) {
+					BATTERY_CHARGING
+				} else {
+					BATTERY_UNKNOWN
+				};
+				let mut label = label.widget.cast::<WidgetLabel>()?;
+				label.set_text(
+					&mut self.layout.common(),
+					Translation::from_raw_text(&status_text(side, connected, serial)),
+				);
+				label.set_color(&mut self.layout.common(), color.into(), false);
+			}
+		}
+
+		if let Ok(label) = state.fetch_widget(&self.layout.state, "controller_pairing_status") {
+			let text = if pairing.message.is_empty() {
+				if pairing.available {
+					"Ready.".to_owned()
+				} else {
+					"The controller pairing service is not available.".to_owned()
+				}
+			} else {
+				pairing.message.clone()
+			};
+			label
+				.widget
+				.cast::<WidgetLabel>()?
+				.set_text(&mut self.layout.common(), Translation::from_raw_text(&text));
+		}
+
+		let busy = pairing.pairing.is_some() || pairing.scanning;
+		let enabled = [
+			(
+				"pair_left",
+				pairing.available && !busy && !pairing.left_connected,
+			),
+			(
+				"unpair_left",
+				pairing.available && !busy && pairing.left_connected,
+			),
+			(
+				"pair_right",
+				pairing.available && !busy && !pairing.right_connected,
+			),
+			(
+				"unpair_right",
+				pairing.available && !busy && pairing.right_connected,
+			),
+			(
+				"scan",
+				pairing.available
+					&& !busy
+					&& (!pairing.left_connected || !pairing.right_connected),
+			),
+			("stop", pairing.available && busy),
+		];
+		for (id, enabled) in enabled {
+			state
+				.fetch_component_as::<ComponentButton>(id)?
+				.set_enabled(&mut self.layout.common(), enabled);
+		}
+		Ok(())
+	}
+
 	fn action_show_ipd_menu(&mut self, data: &mut T) -> anyhow::Result<()> {
 		let state = self.open_shell_menu(
 			&self.window_ipd.clone(),
@@ -1087,6 +1261,14 @@ impl<T: 'static> Frontend<T> {
 	}
 
 	fn action_hide_dashboard(&mut self, data: &mut T) {
+		if self.controllers_auto {
+			self.controllers_auto = false;
+			self
+				.interface
+				.controller_pairing_action(data, ControllerPairingAction::Stop);
+			self.window_controllers.close();
+			self.menu_controllers = None;
+		}
 		self.interface.toggle_dashboard(data);
 	}
 

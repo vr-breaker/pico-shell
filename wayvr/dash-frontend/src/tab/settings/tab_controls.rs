@@ -23,6 +23,7 @@ use crate::{
 enum Task {
 	OpenInputProfilesDash,
 	OpenInputProfilesBackend,
+	OpenControllerPairing,
 }
 
 pub struct State {
@@ -54,6 +55,11 @@ impl SettingsTab for State {
 					// so the dashboard would be drawn over the bindings UI
 					// while the bindings UI has input focus
 					self.frontend_tasks.push(FrontendTask::HideDashboard);
+				}
+				Task::OpenControllerPairing => {
+					self
+						.frontend_tasks
+						.push(FrontendTask::ShowControllerMenu { auto: false });
 				}
 			}
 		}
@@ -100,6 +106,36 @@ fn create_input_profiles_button(
 	Ok(())
 }
 
+fn create_controller_pairing_button(
+	mp: &mut crate::tab::settings::macros::MacroParams,
+	parent: WidgetID,
+	tasks: Tasks<Task>,
+) -> anyhow::Result<()> {
+	let id = mp.idx.to_string();
+	mp.idx += 1;
+
+	let id_cell = horiz_cell(mp.layout, parent)?;
+
+	let mut params = TemplateParams::new();
+	params.insert("id", &id);
+	params.insert("translation", "APP_SETTINGS.CONTROLLER_PAIRING");
+	params.insert("icon", "@/dashboard/controller.svg");
+
+	mp.parser_state
+		.instantiate_template(mp.doc_params, "ButtonText", mp.layout, id_cell, params)?;
+
+	let btn = mp.parser_state.fetch_component_as::<ComponentButton>(&id)?;
+	btn.on_click(Rc::new({
+		let tasks = tasks.clone();
+		move |_common, _e| {
+			tasks.push(Task::OpenControllerPairing);
+			Ok(())
+		}
+	}));
+
+	Ok(())
+}
+
 impl State {
 	pub fn mount(par: SettingsMountParams) -> anyhow::Result<State> {
 		let tasks = Tasks::<Task>::new();
@@ -112,6 +148,7 @@ impl State {
 			"@/dashboard/controller.svg",
 		)?;
 		create_input_profiles_button(par.mp, c, tasks.clone(), &popup, par.feats.xr_backend)?;
+		create_controller_pairing_button(par.mp, c, tasks.clone())?;
 		options_dropdown::<wlx_common::config::AltModifier>(par.mp, c, &SettingType::KeyboardMiddleClick)?;
 		options_dropdown::<wlx_common::config::HandsfreePointer>(par.mp, c, &SettingType::HandsfreePointer)?;
 		options_dropdown::<wlx_common::config::HandsfreeAltTab>(par.mp, c, &SettingType::HandsfreeAltTab)?;

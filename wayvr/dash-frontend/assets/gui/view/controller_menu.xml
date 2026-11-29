@@ -1,0 +1,23 @@
+<layout version="2">
+  <elements>
+    <div flex_direction="column" width="100%" padding="8" gap="12">
+      <label text="Controller pairing" weight="bold" size="16" />
+      <label id="left_status" text="Left: checking…" size="14" />
+      <div flex_direction="row" gap="8" width="100%">
+        <Button id="pair_left" text="Pair left" width="50%" />
+        <Button id="unpair_left" text="Unpair left" width="50%" />
+      </div>
+      <label id="right_status" text="Right: checking…" size="14" />
+      <div flex_direction="row" gap="8" width="100%">
+        <Button id="pair_right" text="Pair right" width="50%" />
+        <Button id="unpair_right" text="Unpair right" width="50%" />
+      </div>
+      <div flex_direction="row" gap="8" width="100%">
+        <Button id="scan" text="Scan for both" width="50%" />
+        <Button id="stop" text="Stop" width="50%" />
+      </div>
+      <label id="controller_pairing_status" text="" size="13" />
+      <label text="Hold Trigger and Home on a controller for 6 seconds to put it in pairing mode. It connects by itself while the window is scanning." size="12" />
+    </div>
+  </elements>
+</layout>

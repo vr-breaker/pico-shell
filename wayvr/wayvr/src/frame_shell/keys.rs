@@ -10,6 +10,50 @@ pub(crate) static BATTERY_WARNING: Mutex<(Option<std::time::Instant>, Option<u32
 /// The controllers' last charge sent to the client, in percent (-1 unknown).
 static CONTROLLER_BATTERY: Mutex<(i32, i32)> = Mutex::new((-2, -2));
 
+/// Whether the one startup check for missing controllers has run.
+static CONTROLLER_PAIRING_STARTUP_CHECKED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Counts the controllers the tracking driver reports, for the startup pairing prompt.
+fn controller_connected(app: &AppState) -> (bool, bool) {
+    let mut left = false;
+    let mut right = false;
+    for device in &app.input_state.devices {
+        match device.role {
+            TrackedDeviceRole::LeftHand => left = true,
+            TrackedDeviceRole::RightHand => right = true,
+            _ => {}
+        }
+    }
+    (left, right)
+}
+
+/// At startup, a headset with no controller cannot be pointed at with a laser: bring up the
+/// pairing window once, which starts scanning by itself. One connected controller is enough
+/// to point at the Pair button, so the window is not shown then.
+fn check_startup_controller_pairing(app: &AppState) {
+    if CONTROLLER_PAIRING_STARTUP_CHECKED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    // Give controllers that were on when the headset started time to reconnect first
+    // (the first-run setup waits the same 20 s).
+    if START.elapsed() < std::time::Duration::from_secs(20) {
+        CONTROLLER_PAIRING_STARTUP_CHECKED.store(false, Ordering::Relaxed);
+        return;
+    }
+    if !crate::backend::controller_pairing::is_pico4() {
+        return;
+    }
+    let (left, right) = controller_connected(app);
+    if left || right {
+        log::info!("Controller pairing: a controller is connected, not showing the pairing window");
+        return;
+    }
+    log::info!("Controller pairing: no controller connected, showing the pairing window");
+    CONTROLLER_PAIRING_REQUEST.store(true, Ordering::Relaxed);
+    SHOW_DASHBOARD.store(true, Ordering::Relaxed);
+}
+
 /// Tells the WiVRn client the controllers' charge: it draws the strips on their models.
 fn sync_controller_battery(app: &AppState) {    let level = |role: TrackedDeviceRole| {
         app.input_state
@@ -45,6 +89,7 @@ pub fn check_battery(app: &mut AppState) {
     }
     *checked = Some(std::time::Instant::now());
     sync_controller_battery(app);
+    check_startup_controller_pairing(app);
     if let Err(error) = wlx_common::frame_power::enforce_performance_mode() {
         log::warn!("Performance mode: {error:?}");
     }
@@ -114,6 +159,8 @@ pub fn take_shell_request() -> Option<wlx_common::dash_interface::ShellRequest> 
         Some(ShellRequest::PowerMenu)
     } else if PAIRING_REQUEST.swap(false, Ordering::Relaxed) {
         Some(ShellRequest::Pairing)
+    } else if CONTROLLER_PAIRING_REQUEST.swap(false, Ordering::Relaxed) {
+        Some(ShellRequest::ControllerPairing)
     } else {
         None
     }

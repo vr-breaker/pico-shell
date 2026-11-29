@@ -125,6 +125,8 @@
 		"CLICK_FREEZE_TIME_MS_HELP": "ダブルクリックの精度を向上させます",
 		"CLOCK_12H": "12時間表記",
 		"CONTROLS": "操作設定",
+		"CONTROLLER_PAIRING": "Controller pairing",
+		"CONTROLLER_PAIRING_HELP": "Pair or unpair a controller",
 		"DELETE_ALL_CONFIGS": "設定をリセット",
 		"DELETE_ALL_CONFIGS_HELP": "conf.d内のすべての設定ファイルを削除する",
 		"DOUBLE_CURSOR_FIX": "カーソル二重表示の修正",

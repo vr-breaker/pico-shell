@@ -799,6 +799,31 @@ impl DashInterface<AppState> for DashInterfaceLive {
         battery
     }
 
+    fn controller_pairing(&mut self, app: &mut AppState) -> dash_interface::ControllerPairingState {
+        use crate::backend::input::TrackedDeviceRole;
+
+        let mut state = crate::backend::controller_pairing::snapshot();
+        // The tracking driver knows a controller is there even before the station's
+        // next status answer; OR it in so the menu never calls a working controller
+        // missing.
+        for device in &app.input_state.devices {
+            match device.role {
+                TrackedDeviceRole::LeftHand => state.left_connected = true,
+                TrackedDeviceRole::RightHand => state.right_connected = true,
+                _ => {}
+            }
+        }
+        state
+    }
+
+    fn controller_pairing_action(
+        &mut self,
+        _app: &mut AppState,
+        action: dash_interface::ControllerPairingAction,
+    ) {
+        crate::backend::controller_pairing::command(action);
+    }
+
     fn display_refresh_rate_set(&mut self, app: &mut AppState, rate_hz: f32) {
         if !app.display_refresh.available {
             return;

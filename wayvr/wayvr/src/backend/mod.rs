@@ -1,5 +1,6 @@
 pub mod input;
 pub mod ipd;
+pub mod controller_pairing;
 pub mod network;
 pub mod playspace_common;
 

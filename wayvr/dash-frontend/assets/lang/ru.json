@@ -127,6 +127,8 @@
 		"CLICK_FREEZE_TIME_MS_HELP": "Помогает точнее выполнять двойной клик",
 		"CLOCK_12H": "12-часовой формат",
 		"CONTROLS": "Управление",
+		"CONTROLLER_PAIRING": "Controller pairing",
+		"CONTROLLER_PAIRING_HELP": "Pair or unpair a controller",
 		"DELETE_ALL_CONFIGS": "Стереть конфигурацию",
 		"DELETE_ALL_CONFIGS_HELP": "Удалить все файлы конфигурации из conf.d",
 		"DOUBLE_CURSOR_FIX": "Исправление двойного курсора",
