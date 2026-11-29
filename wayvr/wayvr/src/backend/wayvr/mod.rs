@@ -162,6 +162,8 @@ pub struct WvrServerState {
     input_capture_init_attempted: bool,
     has_input_focus: bool,
     grab_toast_sent: bool,
+    /// Locale for Linux apps launched from the shell, from the language setting.
+    locale_env: Vec<(&'static str, &'static str)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -332,6 +334,7 @@ impl WvrServerState {
             input_capture_init_attempted: false,
             has_input_focus: false,
             grab_toast_sent: false,
+            locale_env: Vec::new(),
         })
     }
 
@@ -719,6 +722,8 @@ impl WvrServerState {
     }
 
     pub fn config_changed(&mut self, config: &GeneralConfig) {
+        self.locale_env = wlx_common::locale::locale_env(config.language);
+
         if let Some(cap) = self.input_capture.as_mut() {
             let _ = cap
                 .set_pointer_accel(config.wvr_mouse_acceleration, config.wvr_mouse_speed)
@@ -1351,6 +1356,10 @@ impl WvrServerState {
 
         for e in env {
             cmd.env(e.0, e.1);
+        }
+        // Applications started from the shell use the language selected there.
+        for (key, value) in &self.locale_env {
+            cmd.env(key, value);
         }
 
         let plasma = plasma::PlasmaLaunch::prepare(&mut cmd)?;

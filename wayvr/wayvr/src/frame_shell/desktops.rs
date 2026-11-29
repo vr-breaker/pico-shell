@@ -109,7 +109,10 @@ pub fn poll_surfaces(app: &mut AppState) {
             false
         });
         for name in forgotten {
-            app.session.config.attribs.retain(|(key, _)| key.as_ref() != name);
+            app.session
+                .config
+                .attribs
+                .retain(|(key, _)| key.as_ref() != name);
             app.tasks
                 .enqueue(TaskType::Overlay(OverlayTask::DropImmediate(
                     OverlaySelector::Name(name.into()),
@@ -131,7 +134,8 @@ pub fn poll_surfaces(app: &mut AppState) {
             }
             if !frames.is_empty() {
                 let (updated, metrics) = app.remote_metrics.get_or_insert_with(|| {
-                    let mut metrics = crate::backend::openxr::monado_state::MonadoWatchMetrics::default();
+                    let mut metrics =
+                        crate::backend::openxr::monado_state::MonadoWatchMetrics::default();
                     metrics.set_paused(hidden);
                     (std::time::Instant::now(), metrics)
                 });
@@ -206,9 +210,7 @@ pub fn poll_surfaces(app: &mut AppState) {
         .iter_mut()
         .filter(|(_, surface)| !surface.registered)
     {
-        if let Some(name) =
-            crate::frame_hosts::monitor((key >> 32) as u32, &surface.connector)
-        {
+        if let Some(name) = crate::frame_hosts::monitor((key >> 32) as u32, &surface.connector) {
             surface.name = name.into();
             surface.registered = true;
         }
@@ -419,8 +421,15 @@ fn screen_state(name: &str) -> [String; 3] {
         return line("Capture failed", error);
     }
     let connector = crate::frame_hosts::monitor_label(name).unwrap_or_default();
-    match capture.monitors.into_iter().find(|(known, _)| *known == connector) {
-        None => line("Monitor not found", format!("{} has no {connector}", pc.name)),
+    match capture
+        .monitors
+        .into_iter()
+        .find(|(known, _)| *known == connector)
+    {
+        None => line(
+            "Monitor not found",
+            format!("{} has no {connector}", pc.name),
+        ),
         Some((_, MonitorStatus::Queued)) => line("Waiting for screen sharing", String::new()),
         Some((_, MonitorStatus::Dialog)) => line(
             &format!("Accept screen sharing on {}", pc.name),
@@ -435,13 +444,21 @@ impl DesktopOverlay {
     /// The placeholder, rebuilt when what it says changes
     fn placeholder(&mut self, app: &mut AppState) -> anyhow::Result<ShouldRender> {
         let state = screen_state(&self.name);
-        if self.offline.as_ref().is_none_or(|(_, shown)| *shown != state) {
+        if self
+            .offline
+            .as_ref()
+            .is_none_or(|(_, shown)| *shown != state)
+        {
             self.offline = Some((self.offline_panel(app, &state)?, state));
         }
         self.offline.as_mut().unwrap().0.should_render(app)
     }
 
-    fn offline_panel(&self, app: &mut AppState, state: &[String; 3]) -> anyhow::Result<GuiPanel<()>> {
+    fn offline_panel(
+        &self,
+        app: &mut AppState,
+        state: &[String; 3],
+    ) -> anyhow::Result<GuiPanel<()>> {
         // Keep the overlay's shape: the monitor's last aspect, 16:9 before any frame
         let [width, height] = self.meta.map_or([1920, 1080], |meta| meta.extent);
         let panel_w = 1280u32;
@@ -452,7 +469,10 @@ impl DesktopOverlay {
             (),
             NewGuiPanelParams {
                 extra_vars: [
-                    ("name".into(), crate::frame_hosts::screen_title(&self.name).into()),
+                    (
+                        "name".into(),
+                        crate::frame_hosts::screen_title(&self.name).into(),
+                    ),
                     ("status".into(), state[0].clone().into()),
                     ("detail".into(), state[1].clone().into()),
                     ("hint".into(), state[2].clone().into()),
@@ -570,11 +590,13 @@ impl OverlayBackend for DesktopOverlay {
             self.meta = Some(meta);
             Ok(ShouldRender::Should)
         } else {
-            Ok(match (self.planes.is_some(), std::mem::take(&mut self.redraw)) {
-                (true, true) => ShouldRender::Should,
-                (true, false) => ShouldRender::Can,
-                (false, _) => ShouldRender::Unable,
-            })
+            Ok(
+                match (self.planes.is_some(), std::mem::take(&mut self.redraw)) {
+                    (true, true) => ShouldRender::Should,
+                    (true, false) => ShouldRender::Can,
+                    (false, _) => ShouldRender::Unable,
+                },
+            )
         }
     }
     fn render(

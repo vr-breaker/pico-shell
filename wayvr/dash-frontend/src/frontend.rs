@@ -34,8 +34,8 @@ use wlx_common::{
 use crate::{
 	assets,
 	tab::{
-		Tab, TabType, apps::TabApps, donate::TabDonate, games::TabGames, home::TabHome, monado::TabMonado,
-		settings::TabSettings, welcome::TabWelcome, wivrn::TabWivrn,
+		Tab, TabType, apps::TabApps, connections::TabConnections, donate::TabDonate, games::TabGames,
+		home::TabHome, monado::TabMonado, settings::TabSettings, welcome::TabWelcome, wivrn::TabWivrn,
 	},
 	util::{
 		popup_manager::{MountPopupOnceParams, PopupHolder, PopupManager, PopupManagerParams},
@@ -90,6 +90,11 @@ pub struct Frontend<T> {
 	window_battery: WguiWindow,
 	menu_battery: Option<ParserState>,
 	battery_updated: Option<std::time::Instant>,
+	window_ipd: WguiWindow,
+	menu_ipd: Option<ParserState>,
+	ipd_updated: Option<std::time::Instant>,
+	/// The slider's target, which the actual IPD follows once the motor stops.
+	ipd_target: f32,
 }
 
 pub struct FrontendUpdateParams<'a, T> {
@@ -146,6 +151,9 @@ pub enum FrontendTask {
 	ShowPowerMenu,
 	ShowPlayspaceMenu,
 	ShowBatteryMenu,
+	ShowIpdMenu,
+	SetIpd(f32),
+	NudgeIpd(f32),
 	SetPerformanceMode(frame_power::PerformanceMode),
 	DetectFloor,
 	DebugFloor(bool),
@@ -239,6 +247,10 @@ impl<T: 'static> Frontend<T> {
 			window_battery: WguiWindow::default(),
 			menu_battery: None,
 			battery_updated: None,
+			window_ipd: WguiWindow::default(),
+			menu_ipd: None,
+			ipd_updated: None,
+			ipd_target: 63.5,
 			executor: params.executor,
 			sounds_to_play: Vec::new(),
 			popup_dialog_box: Default::default(),
@@ -300,6 +312,7 @@ impl<T: 'static> Frontend<T> {
 
 		self.update_playspace_menu(params.data)?;
 		self.update_battery_menu()?;
+		self.update_ipd_menu(params.data)?;
 		self.update_audio_menu(params.data)?;
 
 		let res = self.tick(params)?;
@@ -441,6 +454,9 @@ impl<T: 'static> Frontend<T> {
 			}
 			FrontendTask::ShowPowerMenu => self.action_show_power_menu()?,
 			FrontendTask::ShowBatteryMenu => self.action_show_battery_menu()?,
+			FrontendTask::ShowIpdMenu => self.action_show_ipd_menu(params.data)?,
+			FrontendTask::SetIpd(mm) => self.action_set_ipd(params.data, mm),
+			FrontendTask::NudgeIpd(delta) => self.action_nudge_ipd(delta),
 			FrontendTask::SetPerformanceMode(mode) => {
 				if let Err(error) = frame_power::set_performance_mode(mode) {
 					log::warn!("Could not set the performance mode: {error:?}");
@@ -503,6 +519,7 @@ impl<T: 'static> Frontend<T> {
 			TabType::Home => ("HOME_SCREEN", "dashboard/home.svg"),
 			TabType::Apps => ("APPLICATIONS", "dashboard/apps.svg"),
 			TabType::Games => ("GAMES", "dashboard/games.svg"),
+			TabType::Connections => ("CONNECTIONS", "dashboard/globe.svg"),
 			TabType::Monado => ("MONADO_RUNTIME", "dashboard/monado.svg"),
 			TabType::Wivrn => ("WIVRN", "dashboard/wivrn_head_symbolic.svg"),
 			TabType::Settings => ("SETTINGS", "dashboard/settings.svg"),
@@ -516,6 +533,7 @@ impl<T: 'static> Frontend<T> {
 			TabType::Home => Box::new(TabHome::new(self, widget_content.id, data)?),
 			TabType::Apps => Box::new(TabApps::new(self, widget_content.id, data)?),
 			TabType::Games => Box::new(TabGames::new(self, widget_content.id)?),
+			TabType::Connections => Box::new(TabConnections::new(self, widget_content.id)?),
 			TabType::Monado => Box::new(TabMonado::new(self, widget_content.id)?),
 			TabType::Wivrn => Box::new(TabWivrn::new(self, widget_content.id)?),
 			TabType::Settings => Box::new(TabSettings::new(self, widget_content.id, data)?),
@@ -562,6 +580,11 @@ impl<T: 'static> Frontend<T> {
 		self.tasks.handle_button(&btn, FrontendTask::SetTab(TabType::Games));
 		self.side_buttons.push((TabType::Games, btn));
 
+		// "Connections" side button
+		let btn = self.state.fetch_component_as::<ComponentButton>("btn_side_connections")?;
+		self.tasks.handle_button(&btn, FrontendTask::SetTab(TabType::Connections));
+		self.side_buttons.push((TabType::Connections, btn));
+
 		// "Monado side button"
 		let btn = self.state.fetch_component_as::<ComponentButton>("btn_side_monado")?;
 		self.tasks.handle_button(&btn, FrontendTask::SetTab(TabType::Monado));
@@ -601,6 +624,11 @@ impl<T: 'static> Frontend<T> {
 		self.tasks.handle_button(
 			&self.state.fetch_component_as::<ComponentButton>("btn_battery")?,
 			FrontendTask::ShowBatteryMenu,
+		);
+
+		self.tasks.handle_button(
+			&self.state.fetch_component_as::<ComponentButton>("btn_ipd")?,
+			FrontendTask::ShowIpdMenu,
 		);
 
 		// "Power" bottom bar button
@@ -699,6 +727,7 @@ impl<T: 'static> Frontend<T> {
 		self.window_power.close();
 		self.window_playspace.close();
 		self.window_battery.close();
+		self.window_ipd.close();
 		window.open(&mut WguiWindowParams {
 			position: Vec2::new(64.0, 64.0),
 			layout: &mut self.layout,
@@ -743,6 +772,12 @@ impl<T: 'static> Frontend<T> {
 			&state.fetch_component_as::<ComponentButton>("detect_floor")?,
 			FrontendTask::DetectFloor,
 		);
+		for (id, arg) in [("floor_down", "down"), ("floor_up", "up"), ("floor_auto", "auto")] {
+			self.tasks.handle_button(
+				&state.fetch_component_as::<ComponentButton>(id)?,
+				FrontendTask::RunCommand("/data/frame-shell/bin/frame-floor".into(), vec![arg.into()]),
+			);
+		}
 		let tasks = self.tasks.clone();
 		state
 			.fetch_component_as::<ComponentCheckbox>("debug_floor")?
@@ -800,6 +835,23 @@ impl<T: 'static> Frontend<T> {
 					let until = if battery.external_power { "until full" } else { "left" };
 					text += &format!(", {}:{:02} h {until}", seconds / 3600, seconds / 60 % 60);
 				}
+				let mut details = Vec::new();
+				if let Some(voltage) = battery.voltage {
+					details.push(format!("{voltage:.2} V"));
+				}
+				if let Some(current) = battery.current {
+					details.push(format!("{current:.2} A"));
+				}
+				if let Some(temperature) = battery.temperature {
+					details.push(format!("{temperature:.1} °C"));
+				}
+				if let Some(health) = &battery.health {
+					details.push(health.clone());
+				}
+				if !details.is_empty() {
+					text += "\n";
+					text += &details.join(", ");
+				}
 				text
 			}
 		};
@@ -814,19 +866,43 @@ impl<T: 'static> Frontend<T> {
 			Some(_) => "idle".to_owned(),
 			None => "–".to_owned(),
 		};
-		// The charger feeds the system and charges the battery
+		// The charger feeds the system and charges the battery. The PICO 4
+		// exposes the charger input directly; the Steam Frame derives it.
+		let charger = power
+			.as_ref()
+			.and_then(|power| power.charger)
+			.or_else(|| {
+				power
+					.as_ref()
+					.zip(charge)
+					.and_then(|(power, charge)| power.system.map(|system| system + charge))
+			});
 		let charger_row = match &battery {
 			Some(battery) if !battery.external_power => "not connected".to_owned(),
-			_ => watts(power.as_ref().zip(charge).map(|(power, charge)| power.system + charge)),
+			_ => watts(charger),
 		};
-		let values = [
-			watts(power.as_ref().map(|power| power.system)),
-			watts(power.as_ref().map(|power| power.cpu)),
-			watts(power.as_ref().map(|power| power.gpu)),
-			battery_row,
-			charger_row,
-		]
-		.join("\n");
+		// The PICO 4 has no system rail: the input power minus what the gauge
+		// says goes into the battery is what the headset itself draws.
+		let system = power
+			.as_ref()
+			.and_then(|power| power.system)
+			.or_else(|| charger.zip(charge).map(|(charger, charge)| charger - charge))
+			.or_else(|| charge.map(|charge| -charge))
+			.or_else(|| charger);
+		let temperature = |temperature: Option<f32>| {
+			temperature.map_or_else(|| "–".to_owned(), |temperature| format!("{temperature:.1} °C"))
+		};
+		// The Steam Frame has per-rail monitors; the PICO 4 does not, so its
+		// CPU and GPU rows are the hottest thermal sensors instead.
+		let cpu_row = power.as_ref().and_then(|power| power.cpu).map_or_else(
+			|| temperature(frame_power::cpu_temperature()),
+			|watts| format!("{watts:.1} W"),
+		);
+		let gpu_row = power.as_ref().and_then(|power| power.gpu).map_or_else(
+			|| temperature(frame_power::gpu_temperature()),
+			|watts| format!("{watts:.1} W"),
+		);
+		let values = [watts(system), cpu_row, gpu_row, battery_row, charger_row].join("\n");
 
 		for (id, text) in [
 			("battery", battery_text.as_str()),
@@ -848,6 +924,93 @@ impl<T: 'static> Frontend<T> {
 			state
 				.fetch_component_as::<ComponentButton>(id)?
 				.set_sticky_state(&mut self.layout.common(), mode == button_mode);
+		}
+		Ok(())
+	}
+
+	fn action_show_ipd_menu(&mut self, data: &mut T) -> anyhow::Result<()> {
+		let state = self.open_shell_menu(
+			&self.window_ipd.clone(),
+			"IPD (lens separation)",
+			"gui/view/ipd_menu.xml",
+		)?;
+
+		let actual = self.interface.hmd_stats(data).ipd;
+		let target = if actual > 0.0 { actual } else { self.ipd_target };
+		self.ipd_target = target;
+
+		let slider = state.fetch_component_as::<ComponentSlider>("slider_ipd")?;
+		// Set it before the callback: opening the menu must not move the lenses.
+		slider.set_value_primary(&mut self.layout.common(), target);
+		let tasks = self.tasks.clone();
+		slider.on_value_changed(Box::new(move |_common, e| {
+			tasks.push(FrontendTask::SetIpd(e.value));
+		}));
+
+		for (id, delta) in [("ipd_minus", -0.5), ("ipd_plus", 0.5)] {
+			self.tasks.handle_button(
+				&state.fetch_component_as::<ComponentButton>(id)?,
+				FrontendTask::NudgeIpd(delta),
+			);
+		}
+
+		self.menu_ipd = Some(state);
+		self.ipd_updated = None;
+		self.update_ipd_menu(data)
+	}
+
+	fn action_set_ipd(&mut self, data: &mut T, mm: f32) {
+		self.ipd_target = mm;
+		if let Err(e) = self.interface.ipd_set(data, mm) {
+			self.tasks.push(FrontendTask::PushToast(Translation::from_raw_text_string(format!(
+				"IPD: {e}"
+			))));
+		}
+	}
+
+	fn action_nudge_ipd(&mut self, delta: f32) {
+		let target = (self.ipd_target + delta).clamp(
+			wlx_common::dash_interface::IPD_MIN_MM,
+			wlx_common::dash_interface::IPD_MAX_MM,
+		);
+		self.ipd_target = target;
+
+		let slider = self
+			.menu_ipd
+			.as_ref()
+			.and_then(|state| state.fetch_component_as::<ComponentSlider>("slider_ipd").ok());
+		if let Some(slider) = slider {
+			// Its on_value_changed sends the move.
+			slider.set_value_primary(&mut self.layout.common(), target);
+		} else {
+			self.tasks.push(FrontendTask::SetIpd(target));
+		}
+	}
+
+	/// The measured IPD under the slider, refreshed while the quick menu is open.
+	fn update_ipd_menu(&mut self, data: &mut T) -> anyhow::Result<()> {
+		let Some(state) = &mut self.menu_ipd else {
+			return Ok(());
+		};
+		if self
+			.ipd_updated
+			.is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(250))
+		{
+			return Ok(());
+		}
+		self.ipd_updated = Some(std::time::Instant::now());
+
+		let actual = self.interface.hmd_stats(data).ipd;
+		let text = if actual > 0.0 {
+			format!("{actual:.2} mm")
+		} else {
+			"–".to_owned()
+		};
+		if let Ok(label) = state.fetch_widget(&self.layout.state, "ipd_value") {
+			label
+				.widget
+				.cast::<WidgetLabel>()?
+				.set_text(&mut self.layout.common(), Translation::from_raw_text(&text));
 		}
 		Ok(())
 	}

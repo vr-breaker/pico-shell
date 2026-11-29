@@ -3,7 +3,8 @@
 use super::*;
 
 /// Last battery check, and the lowest warning level shown since the headset was last on the charger
-pub(crate) static BATTERY_WARNING: Mutex<(Option<std::time::Instant>, Option<u32>)> = Mutex::new((None, None));
+pub(crate) static BATTERY_WARNING: Mutex<(Option<std::time::Instant>, Option<u32>)> =
+    Mutex::new((None, None));
 
 /// Every 5 s: keeps the performance mode applied, and warns once each at 10, 5 and 1 % on battery (only the lowest
 /// level crossed since the last check)
@@ -99,8 +100,10 @@ pub(crate) fn volume_feedback(percent: u32) {
     VOLUME_TOAST.store(percent + 1, Ordering::Relaxed);
 }
 
-/// Reads the headset's buttons: power (`pmic_pwrkey`; short press sleeps, held 1 s opens the power menu like
-/// SteamOS) and volume (`pmic_resin` down, `gpio-keys` up; repeats while held)
+/// Reads the headset's buttons: power (`pmic_pwrkey` on the Frame; the PICO 4's
+/// `pm8941_pwrkey` is left to `powerkey`, which suspends and powers off) and volume
+/// (`pmic_resin` on the Frame / `pm8941_resin` on the PICO 4 for up, `gpio-keys`
+/// for down; repeats while held)
 pub(crate) fn watch_keys() {
     let Ok(entries) = std::fs::read_dir("/sys/class/input") else {
         return;
@@ -111,7 +114,10 @@ pub(crate) fn watch_keys() {
             continue;
         };
         if file.starts_with("event")
-            && matches!(name.trim(), "pmic_pwrkey" | "pmic_resin" | "gpio-keys")
+            && matches!(
+                name.trim(),
+                "pmic_pwrkey" | "pmic_resin" | "pm8941_resin" | "gpio-keys"
+            )
         {
             watch_key_device(format!("/dev/input/{file}"));
         }

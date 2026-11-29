@@ -42,7 +42,8 @@ pub struct Params<'a> {
 	pub frontend_tasks: FrontendTasks,
 	pub layout: &'a mut Layout,
 	pub parent_id: WidgetID,
-	pub steam_utils: &'a SteamUtils,
+	/// None for a remote PC's applications (no local Steam installation needed)
+	pub steam_utils: Option<&'a SteamUtils>,
 	/// A PC's applications (WiVRn server name and its list) instead of the local Steam library
 	pub remote: Option<(Rc<str>, Vec<steam_utils::AppManifest>)>,
 }
@@ -68,7 +69,7 @@ pub struct View {
 	page_count: u32,
 	id_label_page: WidgetID,
 	view_launcher: PopupHolder<views::game_launcher::View>,
-	steam_utils: SteamUtils,
+	steam_utils: Option<SteamUtils>,
 	remote: Option<(Rc<str>, Vec<steam_utils::AppManifest>)>,
 }
 
@@ -81,8 +82,7 @@ impl ViewTrait for View {
 					Task::FillPage(page_idx) => self.fill_page(par.layout, par.executor, page_idx)?,
 					Task::AppManifestClicked(manifest) => {
 						let host = self.remote.as_ref().map(|(host, _)| host.clone());
-						let is_pinned =
-							pinning::is_pinned(&par.general_config.pinned_games, &manifest.app_id, host.as_deref());
+						let is_pinned = pinning::is_pinned(&par.general_config.pinned_games, &manifest.app_id, host.as_deref());
 						self.action_app_manifest_clicked(manifest, is_pinned)?;
 					}
 					Task::SetCoverArt(app_id, cover_art) => self.set_cover_art(par.layout, app_id, cover_art),
@@ -137,7 +137,7 @@ impl View {
 			page_count: 0,
 			id_label_page,
 			view_launcher: Default::default(),
-			steam_utils: params.steam_utils.clone(),
+			steam_utils: params.steam_utils.cloned(),
 			remote: params.remote,
 		})
 	}
@@ -190,10 +190,11 @@ impl View {
 			self.tasks.push(Task::FillPage(0));
 			return;
 		}
-		match self
-			.steam_utils
-			.list_installed_games(steam_utils::GameSortMethod::PlayDateDesc)
-		{
+		let Some(steam_utils) = &self.steam_utils else {
+			log::error!("No Steam installation: the local game list is unavailable");
+			return;
+		};
+		match steam_utils.list_installed_games(steam_utils::GameSortMethod::PlayDateDesc) {
 			Ok(manifests) => {
 				self.page_count = (manifests.len() as u32 + MAX_GAMES_PER_PAGE) / MAX_GAMES_PER_PAGE;
 				self.all_manifests = manifests;

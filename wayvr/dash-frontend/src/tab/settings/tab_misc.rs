@@ -17,6 +17,15 @@ impl State {
 		options_checkbox(par.mp, c, SettingType::UprightScreenFix)?;
 		options_checkbox(par.mp, c, SettingType::DoubleCursorFix)?;
 		options_checkbox(par.mp, c, SettingType::ScreenRenderDown)?;
+
+		// The shell's own background, separate from the Skymap tab's WayVR environment blend.
+		let shell = options_category(
+			par.mp,
+			par.id_parent,
+			"APP_SETTINGS.FRAME_SHELL",
+			"@/dashboard/globe.svg",
+		)?;
+		options_checkbox(par.mp, shell, SettingType::CameraBackground)?;
 		Ok(State {})
 	}
 }

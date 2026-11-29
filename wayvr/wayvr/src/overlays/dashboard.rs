@@ -21,6 +21,7 @@ use wgui::{
 };
 use wlx_common::{
     dash_interface::{self, ConfigChangeKind, DashBackendTask, DashInterface, DashPlayspaceTask},
+    connections::{ConnectionsCommand, ConnectionsState},
     locale::WayVRLangProvider,
     overlays::{BackendAttrib, BackendAttribValue},
 };
@@ -75,7 +76,7 @@ const GUI_SCALE: f32 = 2.0;
 
 impl DashFrontend {
     fn new(app: &mut AppState) -> anyhow::Result<Self> {
-        let mut interface = DashInterfaceLive::new();
+        let mut interface = DashInterfaceLive::new(app.session.config.language);
 
         if app.session.no_autostart {
             log::info!("Not starting apps due to --no-autostart");
@@ -382,11 +383,14 @@ pub fn create_dash_frontend(app: &mut AppState) -> anyhow::Result<OverlayWindowC
         ..OverlayWindowConfig::from_backend(Box::new(DashFrontend::new(app)?))
     })
 }
-pub struct DashInterfaceLive {}
+pub struct DashInterfaceLive {
+    /// Last language pushed to the system and the child-process environment.
+    last_language: Option<wlx_common::locale::Language>,
+}
 
 impl DashInterfaceLive {
-    pub const fn new() -> Self {
-        Self {}
+    pub const fn new(last_language: Option<wlx_common::locale::Language>) -> Self {
+        Self { last_language }
     }
 }
 
@@ -602,6 +606,15 @@ impl DashInterface<AppState> for DashInterfaceLive {
                     )));
             }
             ConfigChangeKind::OverlayConfig => {
+                if data.session.config.language != self.last_language {
+                    self.last_language = data.session.config.language;
+                    if crate::frame_shell::EMBEDDED.load(std::sync::atomic::Ordering::Relaxed) {
+                        wlx_common::locale::apply_system_locale(self.last_language);
+                    }
+                    if let Some(wvr_server) = data.wvr_server.as_mut() {
+                        wvr_server.config_changed(&data.session.config);
+                    }
+                }
                 data.tasks
                     .enqueue(TaskType::Overlay(OverlayTask::GlobalChange(
                         GlobalChange::Settings,
@@ -614,6 +627,21 @@ impl DashInterface<AppState> for DashInterfaceLive {
                     data.tasks
                         .enqueue(TaskType::OpenXR(OpenXrTask::EnvironmentChanged));
                 }
+            }
+            ConfigChangeKind::CameraBackground => {
+                crate::frame_shell::send_command(if data.session.config.camera_background {
+                    "roomview on"
+                } else {
+                    "roomview off"
+                });
+            }
+            ConfigChangeKind::NetworkPrivacy => {
+                // Persist the intent before the rule changes, so a crash or a
+                // restart cannot silently restore the previous network state.
+                if let Err(error) = crate::config::save_settings(&data.session.config) {
+                    log::error!("Could not save network privacy setting: {error:?}");
+                }
+                crate::frame_shell::privacy::apply(data.session.config.block_external_network);
             }
             ConfigChangeKind::WvrServerConfig => {
                 if let Some(wvr_server) = data.wvr_server.as_mut() {
@@ -698,6 +726,15 @@ impl DashInterface<AppState> for DashInterfaceLive {
     }
 
     #[cfg(feature = "openxr")]
+    fn monado_client_terminate(&mut self, app: &mut AppState, client_id: i64, kill: bool) -> anyhow::Result<()> {
+        if app.monado_state.is_none() {
+            return Ok(()); // no monado available
+        }
+
+        monado_client_terminate(client_id, kill)
+    }
+
+    #[cfg(feature = "openxr")]
     fn monado_brightness_get(&mut self, app: &mut AppState) -> Option<f32> {
         let Some(monado) = &mut app.monado_state else {
             return None;
@@ -713,6 +750,22 @@ impl DashInterface<AppState> for DashInterfaceLive {
         };
 
         monado_set_brightness(&mut monado.ipc, brightness).ok()
+    }
+
+    fn ipd_set(&mut self, _app: &mut AppState, mm: f32) -> anyhow::Result<()> {
+        crate::backend::ipd::set(mm)
+    }
+
+    fn connections_state(&mut self, _app: &mut AppState) -> ConnectionsState {
+        crate::backend::network::state()
+    }
+
+    fn connections_command(
+        &mut self,
+        _app: &mut AppState,
+        command: ConnectionsCommand,
+    ) -> anyhow::Result<()> {
+        crate::backend::network::command(command)
     }
 
     #[cfg(feature = "openxr")]
@@ -818,6 +871,10 @@ impl DashInterface<AppState> for DashInterfaceLive {
         anyhow::bail!("Not supported in this build.")
     }
     #[cfg(not(feature = "openxr"))]
+    fn monado_client_terminate(&mut self, _: &mut AppState, _: i64, _kill: bool) -> anyhow::Result<()> {
+        anyhow::bail!("Not supported in this build.")
+    }
+    #[cfg(not(feature = "openxr"))]
     fn monado_brightness_get(&mut self, _: &mut AppState) -> Option<f32> {
         None
     }
@@ -895,5 +952,69 @@ fn monado_client_focus(monado: &mut libmonado::Monado, client_id: i64) -> anyhow
         return Ok(());
     }
 
+    Ok(())
+}
+
+/// The pid behind a Monado client. libmonado's client API has no pid, while
+/// `monado-ctl` prints one per client, so ask it for the list.
+#[cfg(feature = "openxr")]
+fn monado_client_pid(client_id: i64) -> anyhow::Result<i32> {
+    let output = std::process::Command::new("/usr/bin/monado-ctl")
+        .output()
+        .map_err(|e| anyhow::anyhow!("monado-ctl: {e}"))?;
+    if !output.status.success() {
+        anyhow::bail!("monado-ctl exited with {}", output.status);
+    }
+
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let line = line.trim();
+        if line.starts_with("Devices:") {
+            break;
+        }
+        if !line.starts_with("id:") {
+            continue;
+        }
+
+        let mut id = None;
+        let mut pid = None;
+        for field in line.split('\t') {
+            if let Some(v) = field.strip_prefix("id: ") {
+                id = v.trim().parse::<i64>().ok();
+            } else if let Some(v) = field.strip_prefix("pid: ") {
+                pid = v.trim().parse::<i32>().ok();
+            }
+        }
+        if id == Some(client_id) {
+            if let Some(pid) = pid {
+                return Ok(pid);
+            }
+            break;
+        }
+    }
+
+    anyhow::bail!("monado-ctl does not list client {client_id}")
+}
+
+#[cfg(feature = "openxr")]
+fn monado_client_terminate(client_id: i64, kill: bool) -> anyhow::Result<()> {
+    let pid = monado_client_pid(client_id)?;
+    if pid <= 1 {
+        anyhow::bail!("refusing to signal pid {pid}");
+    }
+    if pid == std::process::id() as i32 {
+        anyhow::bail!("refusing to terminate Frame Shell");
+    }
+
+    let signal = if kill { libc::SIGKILL } else { libc::SIGTERM };
+    // SAFETY: kill(2) takes a pid and a signal number; a vanished process is ESRCH.
+    if unsafe { libc::kill(pid, signal) } != 0 {
+        let err = std::io::Error::last_os_error();
+        anyhow::bail!("signalling pid {pid}: {err}");
+    }
+
+    log::info!(
+        "Monado client {client_id} (pid {pid}) gets {}",
+        if kill { "SIGKILL" } else { "SIGTERM" }
+    );
     Ok(())
 }

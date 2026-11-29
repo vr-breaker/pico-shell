@@ -89,6 +89,9 @@ pub struct OpenXrInputProfile {
 	/// Recenter the playspace when held (0.6 s)
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub recenter: Option<OpenXrInputAction>,
+	/// Screenshot on a short press, recording toggle when held
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub capture: Option<OpenXrInputAction>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub click_modifier_right: Option<OpenXrInputAction>,
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -138,6 +141,9 @@ fn normalize_profile(profile: &mut OpenXrInputProfile) {
 		normalize_action(action);
 	}
 	if let Some(action) = profile.space_reset.as_mut() {
+		normalize_action(action);
+	}
+	if let Some(action) = profile.capture.as_mut() {
 		normalize_action(action);
 	}
 	if let Some(action) = profile.click_modifier_right.as_mut() {

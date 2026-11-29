@@ -45,6 +45,9 @@
 #include "utils/async.h"
 
 class wivrn_session;
+#ifndef __ANDROID__
+class roomview;
+#endif
 
 namespace scenes
 {
@@ -83,6 +86,13 @@ class lobby : public scene_impl<lobby>
 	std::optional<xr::hand_tracker> right_hand;
 
 	xr::face_tracker face_tracker;
+
+	// The PICO 4 room view camera, drawn behind the shell's WayVR overlays.
+#ifndef __ANDROID__
+	std::unique_ptr<roomview> room_view;
+	// Quick passthrough: draw the camera above the streamed app until toggled off. Not persisted.
+	bool quick_passthrough = false;
+#endif
 
 	// STAGE space translated by the configured player height offset, so it previews here the
 	// same shift a stream would apply; recreated only when the offset actually changes.

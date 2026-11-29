@@ -54,13 +54,16 @@ pub(crate) extern "C" fn stream_state(source: u32, json: *const std::ffi::c_char
             .get("desktop_bitrate")
             .and_then(serde_json::Value::as_u64)
     {
-        crate::frame_host::sync_desktop_settings(source, wayvr_ipc::frame::DesktopSettings {
-            bitrate_per_1080p: bitrate as u32,
-            hevc: settings
-                .get("desktop_codec")
-                .and_then(serde_json::Value::as_str)
-                == Some("h265"),
-        });
+        crate::frame_host::sync_desktop_settings(
+            source,
+            wayvr_ipc::frame::DesktopSettings {
+                bitrate_per_1080p: bitrate as u32,
+                hevc: settings
+                    .get("desktop_codec")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("h265"),
+            },
+        );
     }
     let mut state = LOBBY_STATE
         .lock()
@@ -178,6 +181,7 @@ pub(crate) static API: frame_shell_api = frame_shell_api {
     command_poll: Some(command_poll),
     drag_offset: Some(drag_offset),
     metric: Some(metric),
+    capture_state: Some(capture_state),
 };
 
 /// The shell's entry points for the WiVRn client (frame_abi.h)
@@ -187,13 +191,23 @@ pub extern "C" fn frame_shell_api() -> *const frame_shell_api {
 }
 const _: frame_abi::frame_shell_api_fn = Some(frame_shell_api);
 
+pub(crate) extern "C" fn capture_state(state: *const frame_abi::frame_capture_state) {
+    if let Some(state) = unsafe { state.as_ref() } {
+        super::capture::on_state(state);
+    }
+}
+
 pub(crate) extern "C" fn host_message(source: u32, data: *const u8, size: usize) {
     if !data.is_null() {
         crate::frame_host::receive(source, unsafe { std::slice::from_raw_parts(data, size) });
     }
 }
 
-pub(crate) extern "C" fn hosts_state(pcs: *const frame_abi::frame_shell_pc, count: usize, selected: u32) {
+pub(crate) extern "C" fn hosts_state(
+    pcs: *const frame_abi::frame_shell_pc,
+    count: usize,
+    selected: u32,
+) {
     let was_pairing = crate::frame_hosts::pcs()
         .iter()
         .any(|pc| pc.connection == crate::frame_hosts::Connection::Pairing);

@@ -29,12 +29,15 @@
 		},
 		"ASPECT_TITLE": "Formato",
 		"AUTOSTART": "Avvia automaticamente all'avvio",
+		"FRAMEPORT_SCALE_HINT": "0.25× è il più veloce, 2.0× il più nitido. Si applica all'avvio del gioco.",
+		"FRAMEPORT_SCALE_TITLE": "Scala di rendering (FramePort)",
 		"LAUNCH": "Avvia",
 		"MODE": {
 			"CAGE": "Modalità compatibilità (Cage)",
 			"NATIVE": "Modalità nativa"
 		},
-		"RES_TITLE": "Risoluzione"
+		"RES_TITLE": "Risoluzione",
+		"FRAMPORT_GAMES": "Giochi FramePort"
 	},
 	"APP_SETTINGS": {
 		"ALLOW_SLIDING": "Interazione stick durante il grab",
@@ -184,7 +187,18 @@
 			"UINPUT_HELP": "Utilizza il modulo uinput per emulare un dispositivo.\nFunziona bene sulla maggior parte dei desktop.",
 			"EVDEV_HELP": "Cattura i dispositivi di input per l'uso esclusivo.\nL'utente deve appartenere al gruppo 'input'.",
 			"WL_VIRTUAL": "Input virtuale Wayland",
-			"WL_VIRTUAL_HELP": "Invia eventi al compositor Wayland usando\nzwlr_virtual_pointer e zwp_virtual_keyboard.\nFunziona in modo affidabile solo su alcuni desktop.\nNON funziona su KDE, GNOME o COSMIC."
+			"WL_VIRTUAL_HELP": "Invia eventi al compositor Wayland usando\nzwlr_virtual_pointer e zwp_virtual_keyboard.\nFunziona in modo affidabile solo su alcuni desktop.\nNON funziona su KDE, GNOME o COSMIC.",
+			"RES_720P": "720p (1280×736)",
+			"RES_1080P": "1080p (1920×1088)",
+			"RES_1440P": "1440p (2560×1440)",
+			"DURATION_UNLIMITED": "Senza limite",
+			"DURATION_5M": "5 minuti",
+			"DURATION_15M": "15 minuti",
+			"DURATION_30M": "30 minuti",
+			"DURATION_60M": "60 minuti",
+			"FPS_24": "24 FPS",
+			"FPS_30": "30 FPS",
+			"FPS_60": "60 FPS"
 		},
 		"POINTER_ACCELERATION": "Accelerazione mouse",
 		"POINTER_ACCELERATION_HELP": "On: Accelerazione mouse adattiva\nOff: Velocità costante",
@@ -265,11 +279,30 @@
 		"RESTART_WAYVR": "Riavvia WayVR",
 		"CLOSE_WAYVR": "Chiudi WayVR",
 		"SPEECH_TO_TEXT": "Speech-to-text",
-		"WHISPER_GPU_SELECT": "Seleziona GPU"
+		"WHISPER_GPU_SELECT": "Seleziona GPU",
+		"CAPTURE": "Acquisizione",
+		"CAPTURE_RESOLUTION": "Risoluzione video",
+		"CAPTURE_RESOLUTION_HELP": "Dimensione della registrazione (16:9, occhio sinistro). 1080p è un buon compromesso.",
+		"CAPTURE_MAX_DURATION": "Durata massima registrazione",
+		"CAPTURE_MAX_DURATION_HELP": "La registrazione si ferma da sola al limite. Senza limite continua finché non la fermi.",
+		"CAPTURE_SCREENSHOT": "Cattura schermata",
+		"CAPTURE_SCREENSHOT_HELP": "Controller destro: premi brevemente il pulsante di cattura.",
+		"CAPTURE_RECORD_TOGGLE": "Avvia / ferma registrazione",
+		"CAPTURE_RECORD_TOGGLE_HELP": "Controller destro: tieni premuto il pulsante di cattura. L’orologio mostra REC e il tempo.",
+		"CAPTURE_PATH": "Schermate: ~/Pictures/FrameShell\nVideo: ~/Videos/FrameShell",
+		"CAPTURE_AUDIO": "Registra audio",
+		"CAPTURE_AUDIO_HELP": "Registra la riproduzione del dispositivo (monitor dell’altoparlante), non il microfono.",
+		"CAPTURE_FPS": "Frequenza video",
+		"CAPTURE_FPS_HELP": "30 FPS è il valore predefinito; 60 FPS usa più banda del codificatore.",
+		"PRIVACY": "Privacy",
+		"BLOCK_EXTERNAL_NETWORK": "Blocca Internet esterno",
+		"BLOCK_EXTERNAL_NETWORK_HELP": "Blocca tutto il traffico al di fuori della rete locale (RFC1918), comprese le app e il contenitore Android. I dispositivi LAN, lo streaming dal PC e i servizi locali restano raggiungibili."
 	},
 	"APPLICATION_LAUNCHER": "Avvio applicazioni",
 	"APPLICATION_STARTED": "Applicazione avviata",
 	"APPLICATIONS": "Applicazioni",
+	"CONNECTIONS": "Connessioni",
+	"WIVRN": "WiVRn",
 	"AUDIO": {
 		"AUTO_SWITCH_TO_VR_AUDIO": "Passa automaticamente all'audio VR",
 		"CARDS": "Schede",
@@ -380,5 +413,50 @@
 		"SUSPEND_ARE_YOU_SURE": "Sei sicuro di voler mettere il computer in sospensione?"
 	},
 	"YES": "Sì",
-	"NO": "No"
+	"NO": "No",
+	"GAMES_TAB": {
+		"RUNNING": "Giochi / sessioni VR in esecuzione",
+		"FOCUS_VR": "Metti a fuoco la sessione VR",
+		"STEAM_NOT_FOUND": "Libreria Steam non trovata",
+		"CONNECTING_TO": "Connessione a {HOST}…",
+		"NOT_ON_NETWORK": "{HOST} non è in rete",
+		"NOT_CONNECTED_TO": "Non connesso a {HOST}"
+	},
+	"BATTERY_MENU": {
+		"TOOLTIP": "Batteria / prestazioni",
+		"POWER_TEMPERATURE": "Consumo / temperatura",
+		"PERFORMANCE": "Prestazioni",
+		"MODE_STREAMING": "Ottimizzato per streaming",
+		"MODE_STANDARD": "Standard"
+	},
+	"CONNECTIONS_TAB": {
+		"WIFI": "Wi-Fi",
+		"BLUETOOTH": "Bluetooth",
+		"SCAN": "Cerca",
+		"CONNECT": "Connetti",
+		"DISCONNECT": "Disconnetti",
+		"FORGET": "Dimentica",
+		"PAIR": "Abbina",
+		"BACKSPACE": "Backspace",
+		"CLEAR": "Cancella",
+		"CANCEL": "Annulla",
+		"OPEN": "Aperta",
+		"CONNECTED": "Connesso",
+		"SAVED": "Salvata",
+		"PAIRED": "Abbinato",
+		"FOUND": "Trovato",
+		"NO_WIFI": "Nessun dispositivo Wi-Fi",
+		"WIFI_OFF": "Wi-Fi è disattivato",
+		"WIFI_ON_NOT_CONNECTED": "Wi-Fi attivo, non connesso",
+		"CONNECTED_TO": "Connesso a {SSID}",
+		"TURN_WIFI_OFF": "Disattiva Wi-Fi",
+		"TURN_WIFI_ON": "Attiva Wi-Fi",
+		"NO_BLUETOOTH": "Nessun adattatore Bluetooth",
+		"BLUETOOTH_OFF": "Bluetooth è disattivato",
+		"SCANNING": "Ricerca dispositivi…",
+		"DEVICE_COUNT": "{NAME} · {COUNT} dispositivo/i",
+		"TURN_BLUETOOTH_OFF": "Disattiva Bluetooth",
+		"TURN_BLUETOOTH_ON": "Attiva Bluetooth",
+		"PASSWORD_TITLE": "Password Wi-Fi per {SSID}"
+	}
 }

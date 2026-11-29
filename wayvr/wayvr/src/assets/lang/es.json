@@ -133,6 +133,8 @@
 		"TITLE_SCREENCAST_FAIL": "¡No se pudo iniciar la fuente de transmisión de pantalla!",
 		"CANNOT_ADD_SET": "¡No se pudo añadir el set!",
 		"CANNOT_REMOVE_SET": "¡No se puede eliminar el set!",
+		"CLOSING_APP": "Cerrando aplicación",
+		"NO_RUNNING_APP": "No hay ninguna aplicación en ejecución",
 		"DEFAULT_TITLE": "Notificación",
 		"EMPTY_SET": "¡Set vacío!",
 		"ERROR": "Error",
@@ -152,6 +154,7 @@
 	"WATCH": {
 		"ADD_NEW_SET": "Añadir un set nuevo",
 		"CLEANUP_MIRRORS": "Eliminar espejos que\nno sean visibles",
+		"CLOSE_APP": "Cerrar la aplicación en ejecución",
 		"DASHBOARD": "Panel de control",
 		"EDIT_MODE": "Modo edición",
 		"FIX_FLOOR": "Ajustar nivel del suelo",
@@ -181,5 +184,20 @@
 		"SELECT_SCREEN_CAST_FOR": "Seleccionar transmisión de pantalla para la pantalla {DISPLAY}",
 		"CANNOT_CAPTURE_KBD_MOUSE": "¡No se pudo inicializar la captura de teclado/ratón!\nComprueba que tu usuario esté en el grupo 'input'.",
 		"WE_ARE_GRABBING": "¡WayVR tiene el control de tu teclado y ratón!\nPulsa Super+Z para liberarlos."
+	},
+	"APP_LAUNCHER": {
+		"LAUNCH": "Iniciar",
+		"STOP": "Detener",
+		"FORCE_STOP": "Forzar detención",
+		"UNPIN": "Desanclar"
+	},
+	"CAPTURE": {
+		"SCREENSHOT_SAVED": "Captura guardada",
+		"SAVED_TO_PICTURES": "Guardado en Imágenes/FrameShell",
+		"RECORDING_STARTED": "Grabación iniciada",
+		"RECORDING_STOPPED": "Grabación detenida",
+		"SAVED_TO_VIDEOS": "Guardado en Vídeos/FrameShell",
+		"FAILED": "Error de captura",
+		"ENCODER_UNAVAILABLE": "Codificador de hardware no disponible"
 	}
 }

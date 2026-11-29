@@ -66,7 +66,9 @@ pub struct DashInterfaceEmulated {
 	desktop_finder: DesktopFinder,
 	general_config: GeneralConfig,
 	monado_clients: Vec<dash_interface::MonadoClient>,
+	connections: crate::connections::ConnectionsState,
 	brightness: f32,
+	ipd: f32,
 	debug_frame_id: u64,
 	debug_counter: u64,
 	gfx: Arc<WGfx>,
@@ -130,7 +132,9 @@ impl DashInterfaceEmulated {
 			desktop_finder,
 			general_config,
 			monado_clients,
+			connections: Default::default(),
 			brightness: 1.0,
+			ipd: 63.5,
 			debug_counter: 0,
 			debug_frame_id: 0,
 			gfx,
@@ -257,7 +261,7 @@ impl DashInterface<()> for DashInterfaceEmulated {
 		dash_interface::HmdStats {
 			rotations_rad: 0.42,
 			session_time_ms: crate::timestep::get_micros() / 1000,
-			ipd: 0.0,
+			ipd: self.ipd,
 		}
 	}
 
@@ -284,6 +288,11 @@ impl DashInterface<()> for DashInterfaceEmulated {
 		Ok(())
 	}
 
+	fn monado_client_terminate(&mut self, _data: &mut (), client_id: i64, _kill: bool) -> anyhow::Result<()> {
+		self.monado_clients.retain(|client| client.id != client_id);
+		Ok(())
+	}
+
 	fn monado_brightness_get(&mut self, _: &mut ()) -> Option<f32> {
 		Some(self.brightness)
 	}
@@ -291,6 +300,24 @@ impl DashInterface<()> for DashInterfaceEmulated {
 	fn monado_brightness_set(&mut self, _: &mut (), brightness: f32) -> Option<()> {
 		self.brightness = brightness;
 		Some(())
+	}
+
+	fn ipd_set(&mut self, _: &mut (), mm: f32) -> anyhow::Result<()> {
+		// The PICO 4's motorized range; the emulator has no motor to move.
+		self.ipd = mm.clamp(crate::dash_interface::IPD_MIN_MM, crate::dash_interface::IPD_MAX_MM);
+		Ok(())
+	}
+
+	fn connections_state(&mut self, _: &mut ()) -> crate::connections::ConnectionsState {
+		self.connections.clone()
+	}
+
+	fn connections_command(
+		&mut self,
+		_: &mut (),
+		_command: crate::connections::ConnectionsCommand,
+	) -> anyhow::Result<()> {
+		Ok(())
 	}
 
 	fn monado_metrics_set_enabled(&mut self, _: &mut (), _enabled: bool) -> bool {

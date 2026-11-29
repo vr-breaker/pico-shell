@@ -29,12 +29,15 @@
 		},
 		"ASPECT_TITLE": "宽高比",
 		"AUTOSTART": "启动时自动运行",
+		"FRAMEPORT_SCALE_HINT": "0.25× 最快，2.0× 最清晰。在游戏启动时应用。",
+		"FRAMEPORT_SCALE_TITLE": "渲染比例 (FramePort)",
 		"LAUNCH": "启动",
 		"MODE": {
 			"CAGE": "兼容模式 (Cage)",
 			"NATIVE": "原生模式"
 		},
-		"RES_TITLE": "分辨率"
+		"RES_TITLE": "分辨率",
+		"FRAMPORT_GAMES": "FramePort 游戏"
 	},
 	"APP_SETTINGS": {
 		"ALLOW_SLIDING": "抓取时允许摇杆交互",
@@ -184,7 +187,18 @@
 			"UINPUT_HELP": "使用 uinput 模块来模拟设备。\n在大多数桌面环境下运行良好。",
 			"EVDEV_HELP": "独占捕捉输入设备。\n用户必须在 input 组中。",
 			"WL_VIRTUAL": "Wayland 虚拟输入",
-			"WL_VIRTUAL_HELP": "使用 zwlr_virtual_pointer 和 zwp_virtual_keyboard 向 Wayland 合成器发送事件。\n仅在部分桌面环境下运行稳定。\n在 KDE、GNOME 或 COSMIC 上无效。"
+			"WL_VIRTUAL_HELP": "使用 zwlr_virtual_pointer 和 zwp_virtual_keyboard 向 Wayland 合成器发送事件。\n仅在部分桌面环境下运行稳定。\n在 KDE、GNOME 或 COSMIC 上无效。",
+			"RES_720P": "720p (1280×736)",
+			"RES_1080P": "1080p (1920×1088)",
+			"RES_1440P": "1440p (2560×1440)",
+			"DURATION_UNLIMITED": "无限制",
+			"DURATION_5M": "5 分钟",
+			"DURATION_15M": "15 分钟",
+			"DURATION_30M": "30 分钟",
+			"DURATION_60M": "60 分钟",
+			"FPS_24": "24 FPS",
+			"FPS_30": "30 FPS",
+			"FPS_60": "60 FPS"
 		},
 		"POINTER_ACCELERATION": "鼠标加速",
 		"POINTER_ACCELERATION_HELP": "开启：自适应鼠标加速\n关闭：恒定速度",
@@ -265,11 +279,30 @@
 		"RESTART_WAYVR": "重启 WayVR",
 		"CLOSE_WAYVR": "关闭 WayVR",
 		"SPEECH_TO_TEXT": "语音转文本",
-		"WHISPER_GPU_SELECT": "选择 GPU"
+		"WHISPER_GPU_SELECT": "选择 GPU",
+		"CAPTURE": "截图与录制",
+		"CAPTURE_RESOLUTION": "视频分辨率",
+		"CAPTURE_RESOLUTION_HELP": "录制尺寸（16:9，左眼）。1080p 是较好的平衡。",
+		"CAPTURE_MAX_DURATION": "最长录制时间",
+		"CAPTURE_MAX_DURATION_HELP": "达到上限后自动停止。无限制会一直录制，直到手动停止。",
+		"CAPTURE_SCREENSHOT": "截取屏幕截图",
+		"CAPTURE_SCREENSHOT_HELP": "右控制器：短按捕获按钮。",
+		"CAPTURE_RECORD_TOGGLE": "开始 / 停止录制",
+		"CAPTURE_RECORD_TOGGLE_HELP": "右控制器：按住捕获按钮。手表显示 REC 和已录时间。",
+		"CAPTURE_PATH": "截图：~/Pictures/FrameShell\n视频：~/Videos/FrameShell",
+		"CAPTURE_AUDIO": "录制音频",
+		"CAPTURE_AUDIO_HELP": "录制设备播放的声音（扬声器监听），不使用麦克风。",
+		"CAPTURE_FPS": "视频帧率",
+		"CAPTURE_FPS_HELP": "默认 30 FPS；60 FPS 会占用更多编码器带宽。",
+		"PRIVACY": "隐私",
+		"BLOCK_EXTERNAL_NETWORK": "阻止外部互联网访问",
+		"BLOCK_EXTERNAL_NETWORK_HELP": "阻止本地网络（RFC1918）之外的所有流量，包括应用和 Android 容器。局域网设备、PC 串流和本地服务仍可正常使用。"
 	},
 	"APPLICATION_LAUNCHER": "应用启动器",
 	"APPLICATION_STARTED": "应用程序已启动",
 	"APPLICATIONS": "应用程序",
+	"CONNECTIONS": "连接",
+	"WIVRN": "WiVRn",
 	"AUDIO": {
 		"AUTO_SWITCH_TO_VR_AUDIO": "自动切换至 VR 音频",
 		"CARDS": "声卡",
@@ -380,5 +413,50 @@
 		"SUSPEND_ARE_YOU_SURE": "确定要让计算机进入睡眠状态吗？"
 	},
 	"YES": "确定",
-	"NO": "否"
+	"NO": "否",
+	"GAMES_TAB": {
+		"RUNNING": "正在运行的游戏 / VR 会话",
+		"FOCUS_VR": "聚焦 VR 会话",
+		"STEAM_NOT_FOUND": "未找到 Steam 库",
+		"CONNECTING_TO": "正在连接到 {HOST}…",
+		"NOT_ON_NETWORK": "{HOST} 不在网络上",
+		"NOT_CONNECTED_TO": "未连接到 {HOST}"
+	},
+	"BATTERY_MENU": {
+		"TOOLTIP": "电池 / 性能",
+		"POWER_TEMPERATURE": "功耗 / 温度",
+		"PERFORMANCE": "性能",
+		"MODE_STREAMING": "流式传输优化",
+		"MODE_STANDARD": "标准"
+	},
+	"CONNECTIONS_TAB": {
+		"WIFI": "Wi-Fi",
+		"BLUETOOTH": "蓝牙",
+		"SCAN": "扫描",
+		"CONNECT": "连接",
+		"DISCONNECT": "断开",
+		"FORGET": "忘记",
+		"PAIR": "配对",
+		"BACKSPACE": "退格",
+		"CLEAR": "清除",
+		"CANCEL": "取消",
+		"OPEN": "开放",
+		"CONNECTED": "已连接",
+		"SAVED": "已保存",
+		"PAIRED": "已配对",
+		"FOUND": "已发现",
+		"NO_WIFI": "没有 Wi-Fi 设备",
+		"WIFI_OFF": "Wi-Fi 已关闭",
+		"WIFI_ON_NOT_CONNECTED": "Wi-Fi 已开启，未连接",
+		"CONNECTED_TO": "已连接到 {SSID}",
+		"TURN_WIFI_OFF": "关闭 Wi-Fi",
+		"TURN_WIFI_ON": "开启 Wi-Fi",
+		"NO_BLUETOOTH": "没有蓝牙适配器",
+		"BLUETOOTH_OFF": "蓝牙已关闭",
+		"SCANNING": "正在搜索设备…",
+		"DEVICE_COUNT": "{NAME} · {COUNT} 个设备",
+		"TURN_BLUETOOTH_OFF": "关闭蓝牙",
+		"TURN_BLUETOOTH_ON": "开启蓝牙",
+		"PASSWORD_TITLE": "{SSID} 的 Wi-Fi 密码"
+	}
 }

@@ -4,6 +4,11 @@
       <label id="status" text="Floor height is fixed." size="14" />
       <Button id="detect_floor" text="Fix floor (10 seconds)" sprite_src_builtin="@/dashboard/fix_floor.svg" width="100%" />
       <label text="Look toward clear floor while collecting." size="12" />
+      <div flex_direction="row" gap="8" width="100%">
+        <Button id="floor_down" text="-1 cm" width="33%" />
+        <Button id="floor_up" text="+1 cm" width="33%" />
+        <Button id="floor_auto" text="Auto" width="33%" />
+      </div>
       <CheckBox id="debug_floor" text="Show floor debug visualization" />
     </div>
   </elements>

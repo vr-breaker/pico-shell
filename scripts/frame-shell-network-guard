@@ -1,0 +1,291 @@
+#!/bin/bash
+# Frame Shell privacy guard: block everything outside the local network while
+# keeping the LAN (and the PC streaming link) reachable.
+#
+# The nftables table is applied to the host network namespace and to every
+# Android/Lepton/Podman network namespace we can find, so the Android container
+# cannot bypass the host rule. This file is installed root-owned and runs as a
+# service; the shell only writes enable/disable requests into /run.
+set -u
+
+PATH=/usr/bin:/usr/sbin:/bin:/sbin
+
+NFT=/usr/bin/nft
+NSENTER=/usr/bin/nsenter
+LSNS=/usr/bin/lsns
+STATE_DIR=/data/frame-shell/state
+STATE_FILE="$STATE_DIR/network-guard.enabled"
+REQUEST_DIR=/run/frame-shell-network-guard
+REQUEST_FILE="$REQUEST_DIR/request"
+STATE_REPLY="$REQUEST_DIR/state"
+LOCK_FILE=/run/frame-shell-network-guard.lock
+TABLE=frameshell_privacy
+
+log() {
+    logger -t frame-shell-network-guard -- "$*" 2>/dev/null || true
+    printf 'frame-shell-network-guard: %s\n' "$*" >&2
+}
+
+write_reply() {
+    printf '%s\n' "$1" >"$STATE_REPLY" 2>/dev/null || true
+}
+
+ensure_request_file() {
+    mkdir -p "$REQUEST_DIR"
+    chmod 0755 "$REQUEST_DIR"
+
+    if [ ! -e "$REQUEST_FILE" ]; then
+        install -o steamos -g steamos -m 0600 /dev/null "$REQUEST_FILE" 2>/dev/null ||
+            { touch "$REQUEST_FILE" && chown steamos:steamos "$REQUEST_FILE" 2>/dev/null; } ||
+            true
+    fi
+    if [ ! -e "$STATE_REPLY" ]; then
+        install -o root -g root -m 0644 /dev/null "$STATE_REPLY" 2>/dev/null || true
+    fi
+}
+
+need_root() {
+    if [ "$(id -u)" -ne 0 ]; then
+        log "must run as root"
+        exit 1
+    fi
+}
+
+lock() {
+    exec 9>"$LOCK_FILE"
+    if ! flock -w 10 9; then
+        log "another instance is still running"
+        exit 1
+    fi
+}
+
+have_table() {
+    "$NFT" list table inet "$TABLE" >/dev/null 2>&1
+}
+
+# RFC1918 plus loopback, link-local, multicast and broadcast. Everything else
+# is external. Keep this in sync with the documentation.
+rules() {
+    cat <<'EOF'
+destroy table inet frameshell_privacy
+table inet frameshell_privacy {
+    set local4 {
+        type ipv4_addr
+        flags interval
+        elements = {
+            0.0.0.0/8,
+            10.0.0.0/8,
+            127.0.0.0/8,
+            169.254.0.0/16,
+            172.16.0.0/12,
+            192.168.0.0/16,
+            224.0.0.0/4,
+            255.255.255.255/32
+        }
+    }
+    set local6 {
+        type ipv6_addr
+        flags interval
+        elements = {
+            ::1/128,
+            fc00::/7,
+            fe80::/10,
+            ff00::/8
+        }
+    }
+    chain input {
+        type filter hook input priority 0; policy accept;
+        iifname "lo" accept
+        ip saddr @local4 accept
+        ip6 saddr @local6 accept
+        counter drop
+    }
+    chain output {
+        type filter hook output priority 0; policy accept;
+        oifname "lo" accept
+        ip daddr @local4 accept
+        ip6 daddr @local6 accept
+        counter drop
+    }
+    chain forward {
+        type filter hook forward priority 0; policy accept;
+        ip saddr @local4 ip daddr @local4 accept
+        ip6 saddr @local6 ip6 daddr @local6 accept
+        counter drop
+    }
+}
+EOF
+}
+
+apply_host() {
+    if have_table; then
+        return 0
+    fi
+    rules | "$NFT" -f - || { log "failed to install host rules"; return 1; }
+    log "external network blocked (host)"
+}
+
+remove_host() {
+    if have_table; then
+        "$NFT" delete table inet "$TABLE" >/dev/null 2>&1 || true
+        log "external network allowed (host)"
+    fi
+}
+
+# One pid per distinct non-host network namespace belonging to a container.
+container_pids() {
+    local host_ns pid ns cgroup comm
+    host_ns=$(stat -Lc '%i' /proc/1/ns/net 2>/dev/null) || return 0
+
+    # `lsns` is much cheaper than walking every /proc/PID/ns/net entry, and one
+    # representative pid per network namespace is enough to enter it.
+    if [ -x "$LSNS" ]; then
+        "$LSNS" -t net -o PID,NS -n 2>/dev/null | while read -r pid ns; do
+            [ "$ns" = "$host_ns" ] && continue
+            cgroup=$(cat "/proc/$pid/cgroup" 2>/dev/null) || continue
+            comm=$(cat "/proc/$pid/comm" 2>/dev/null) || comm=
+            case "$cgroup $comm" in
+                *lepton*|*waydroid*|*libpod*|*podman*|*android*|*system_server*|*surfaceflinger*)
+                    printf '%s\n' "$pid"
+                    ;;
+            esac
+        done
+        return 0
+    fi
+
+    for ns in /proc/[0-9]*/ns/net; do
+        pid=${ns#/proc/}
+        pid=${pid%/ns/net}
+        [ "$pid" = "$$" ] && continue
+        ns=$(stat -Lc '%i' "$ns" 2>/dev/null) || continue
+        [ "$ns" = "$host_ns" ] && continue
+        cgroup=$(cat "/proc/$pid/cgroup" 2>/dev/null) || continue
+        comm=$(cat "/proc/$pid/comm" 2>/dev/null) || comm=
+        case "$cgroup $comm" in
+            *lepton*|*waydroid*|*libpod*|*podman*|*android*|*system_server*|*surfaceflinger*)
+                printf '%s\n' "$pid"
+                ;;
+        esac
+    done
+}
+
+apply_containers() {
+    [ -x "$NSENTER" ] || return 0
+
+    local pid
+    for pid in $(container_pids); do
+        if "$NSENTER" -t "$pid" -n -- "$NFT" list table inet "$TABLE" >/dev/null 2>&1; then
+            continue
+        fi
+        if rules | "$NSENTER" -t "$pid" -n -- "$NFT" -f - >/dev/null 2>&1; then
+            log "external network blocked (container pid $pid)"
+        fi
+    done
+}
+
+remove_containers() {
+    [ -x "$NSENTER" ] || return 0
+
+    local pid
+    for pid in $(container_pids); do
+        "$NSENTER" -t "$pid" -n -- "$NFT" delete table inet "$TABLE" >/dev/null 2>&1 || true
+    done
+}
+
+enable_all() {
+    apply_host || return 1
+    apply_containers || return 1
+}
+
+disable_all() {
+    remove_containers || true
+    remove_host
+}
+
+is_enabled() {
+    [ -f "$STATE_FILE" ]
+}
+
+cmd_enable() {
+    mkdir -p "$STATE_DIR"
+    printf '1\n' >"$STATE_FILE"
+    chmod 0644 "$STATE_FILE"
+    if enable_all; then
+        write_reply enabled
+    else
+        write_reply error
+        return 1
+    fi
+}
+
+cmd_disable() {
+    rm -f "$STATE_FILE"
+    if disable_all; then
+        write_reply disabled
+    else
+        write_reply error
+        return 1
+    fi
+}
+
+cmd_restore() {
+    if is_enabled; then
+        if enable_all; then write_reply enabled; else write_reply error; return 1; fi
+    else
+        if disable_all; then write_reply disabled; else write_reply error; return 1; fi
+    fi
+}
+
+cmd_status() {
+    if is_enabled; then
+        echo "enabled"
+    else
+        echo "disabled"
+    fi
+    if have_table; then
+        "$NFT" list table inet "$TABLE"
+    fi
+}
+
+cmd_run() {
+    ensure_request_file
+    trap 'exit 0' INT TERM
+    local tick=0
+    while :; do
+        local request=
+        if [ -s "$REQUEST_FILE" ]; then
+            request=$(tr -d '[:space:]' <"$REQUEST_FILE" 2>/dev/null || true)
+            : >"$REQUEST_FILE" 2>/dev/null || true
+        fi
+        case "$request" in
+            enable) cmd_enable || true ;;
+            disable) cmd_disable || true ;;
+            "")
+                # Re-check the persistent state and discover new container
+                # namespaces every few seconds; requests are handled every tick.
+                if [ $((tick % 5)) -eq 0 ]; then cmd_restore || true; fi
+                ;;
+            *) log "ignoring unknown request: $request"; cmd_restore || true ;;
+        esac
+        tick=$((tick + 1))
+        sleep 0.5
+    done
+}
+
+need_root
+case "${1:-}" in
+    run)
+        # The daemon owns the loop and must not hold the manual-operation lock,
+        # otherwise `status` and a root `enable`/`disable` would block for its
+        # entire lifetime.
+        cmd_run
+        ;;
+    enable|disable|restore|status)
+        lock
+        "cmd_$1"
+        ;;
+    *)
+        echo "usage: $0 enable|disable|restore|status|run" >&2
+        exit 2
+        ;;
+esac

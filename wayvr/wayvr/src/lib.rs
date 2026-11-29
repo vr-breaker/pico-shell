@@ -126,6 +126,11 @@ fn init_run_params(no_audio: bool) -> backend::RunParams {
     let mut config = load_config();
     if frame_shell::EMBEDDED.load(Ordering::Relaxed) {
         config.block_game_input = true;
+        // Keep the system locale in step with the saved language (a Frame Shell
+        // update or a restored config must not leave it behind).
+        wlx_common::locale::apply_system_locale(config.language);
+        // Restore the saved privacy mode before any app or container can use the network.
+        frame_shell::privacy::apply(config.block_external_network);
     }
     let lang_provider = WayVRLangProvider::from_config(&config);
     let theme_path = config.theme_path.clone();

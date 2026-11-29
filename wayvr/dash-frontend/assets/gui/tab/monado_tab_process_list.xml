@@ -12,7 +12,11 @@
   <!-- name, checked, flag_* -->
   <template name="Cell">
     <GroupBox>
-      <CheckBox id="checkbox" text="${name}" checked="${checked}" />
+      <div flex_direction="row" gap="8" align_items="center">
+        <CheckBox id="checkbox" text="${name}" checked="${checked}" />
+        <Button id="btn_terminate" width="32" height="32" sprite_src_builtin="@/dashboard/remove_circle.svg" tooltip="TERMINATE_PROCESS" />
+        <Button id="btn_kill" width="32" height="32" sprite_src_builtin="@/dashboard/knife.svg" tooltip="PROCESS.FORCE_KILL" />
+      </div>
       <div flex_direction="row" gap="8" flex_wrap="wrap">
         <BoolFlag key="Active:" value="${flag_active}" />
         <BoolFlag key="Focused:" value="${flag_focused}" />

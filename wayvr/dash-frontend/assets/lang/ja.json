@@ -29,12 +29,15 @@
 		},
 		"ASPECT_TITLE": "アスペクト比",
 		"AUTOSTART": "起動時に自動的に実行",
+		"FRAMEPORT_SCALE_HINT": "0.25× が最速、2.0× が最も鮮明です。ゲーム起動時に適用されます。",
+		"FRAMEPORT_SCALE_TITLE": "レンダリング倍率 (FramePort)",
 		"LAUNCH": "起動",
 		"MODE": {
 			"CAGE": "互換モード (Cage)",
 			"NATIVE": "ネイティブモード"
 		},
-		"RES_TITLE": "解像度"
+		"RES_TITLE": "解像度",
+		"FRAMPORT_GAMES": "FramePort ゲーム"
 	},
 	"APP_SETTINGS": {
 		"ALLOW_SLIDING": "掴持中のスティック操作",
@@ -184,7 +187,18 @@
 			"UINPUT_HELP": "uinputモジュールを使用してデバイスをエミュレートします。\nほとんどのデスクトップ環境で良好に動作します。",
 			"EVDEV_HELP": "入力デバイスを排他的に使用する。\nユーザーが input グループに属している必要がある。",
 			"WL_VIRTUAL": "Wayland仮想入力",
-			"WL_VIRTUAL_HELP": "zwlr_virtual_pointer と zwp_virtual_keyboard を使用して\nWayland コンポジターにイベントを送信する。\nデスクトップ環境によって安定性が異なり、\nKDE、GNOME、COSMIC では動作しない。"
+			"WL_VIRTUAL_HELP": "zwlr_virtual_pointer と zwp_virtual_keyboard を使用して\nWayland コンポジターにイベントを送信する。\nデスクトップ環境によって安定性が異なり、\nKDE、GNOME、COSMIC では動作しない。",
+			"RES_720P": "720p (1280×736)",
+			"RES_1080P": "1080p (1920×1088)",
+			"RES_1440P": "1440p (2560×1440)",
+			"DURATION_UNLIMITED": "無制限",
+			"DURATION_5M": "5 分",
+			"DURATION_15M": "15 分",
+			"DURATION_30M": "30 分",
+			"DURATION_60M": "60 分",
+			"FPS_24": "24 FPS",
+			"FPS_30": "30 FPS",
+			"FPS_60": "60 FPS"
 		},
 		"POINTER_ACCELERATION": "マウス加速",
 		"POINTER_ACCELERATION_HELP": "オン: 適応型マウス加速\nオフ: 等速",
@@ -265,11 +279,30 @@
 		"RESTART_WAYVR": "WayVRを再起動",
 		"CLOSE_WAYVR": "WayVRを閉じる",
 		"SPEECH_TO_TEXT": "音声入力",
-		"WHISPER_GPU_SELECT": "GPUを選択"
+		"WHISPER_GPU_SELECT": "GPUを選択",
+		"CAPTURE": "キャプチャ",
+		"CAPTURE_RESOLUTION": "動画の解像度",
+		"CAPTURE_RESOLUTION_HELP": "録画サイズ（16:9、左目）。1080p がおすすめです。",
+		"CAPTURE_MAX_DURATION": "最大録画時間",
+		"CAPTURE_MAX_DURATION_HELP": "上限に達すると自動で停止します。無制限は手動で止めるまで録画します。",
+		"CAPTURE_SCREENSHOT": "スクリーンショット",
+		"CAPTURE_SCREENSHOT_HELP": "右コントローラー：キャプチャボタンを短押し。",
+		"CAPTURE_RECORD_TOGGLE": "録画の開始 / 停止",
+		"CAPTURE_RECORD_TOGGLE_HELP": "右コントローラー：キャプチャボタンを長押し。ウォッチに REC と経過時間が出ます。",
+		"CAPTURE_PATH": "スクリーンショット: ~/Pictures/FrameShell\n動画: ~/Videos/FrameShell",
+		"CAPTURE_AUDIO": "音声を録音",
+		"CAPTURE_AUDIO_HELP": "デバイスの再生音（スピーカーのモニター）を録音します。マイクは使いません。",
+		"CAPTURE_FPS": "動画のフレームレート",
+		"CAPTURE_FPS_HELP": "30 FPS が既定です。60 FPS はエンコーダーの帯域を多く使います。",
+		"PRIVACY": "プライバシー",
+		"BLOCK_EXTERNAL_NETWORK": "外部インターネットをブロック",
+		"BLOCK_EXTERNAL_NETWORK_HELP": "ローカルネットワーク（RFC1918）外の通信をすべてブロックします。アプリと Android コンテナも対象です。LAN の機器、PC ストリーミング、ローカルサービスには引き続き接続できます。"
 	},
 	"APPLICATION_LAUNCHER": "アプリランチャー",
 	"APPLICATION_STARTED": "アプリが起動しました",
 	"APPLICATIONS": "アプリ",
+	"CONNECTIONS": "接続",
+	"WIVRN": "WiVRn",
 	"AUDIO": {
 		"AUTO_SWITCH_TO_VR_AUDIO": "VRオーディオへ自動切り替え",
 		"CARDS": "サウンドカード",
@@ -380,5 +413,50 @@
 		"SUSPEND_ARE_YOU_SURE": "コンピューターをスリープ状態にしますか？"
 	},
 	"YES": "はい",
-	"NO": "いいえ"
+	"NO": "いいえ",
+	"GAMES_TAB": {
+		"RUNNING": "実行中のゲーム / VR セッション",
+		"FOCUS_VR": "VR セッションにフォーカス",
+		"STEAM_NOT_FOUND": "Steam ライブラリが見つかりません",
+		"CONNECTING_TO": "{HOST} に接続中…",
+		"NOT_ON_NETWORK": "{HOST} はネットワーク上にありません",
+		"NOT_CONNECTED_TO": "{HOST} に未接続"
+	},
+	"BATTERY_MENU": {
+		"TOOLTIP": "バッテリー / パフォーマンス",
+		"POWER_TEMPERATURE": "電力 / 温度",
+		"PERFORMANCE": "パフォーマンス",
+		"MODE_STREAMING": "ストリーミング最適化",
+		"MODE_STANDARD": "標準"
+	},
+	"CONNECTIONS_TAB": {
+		"WIFI": "Wi-Fi",
+		"BLUETOOTH": "Bluetooth",
+		"SCAN": "スキャン",
+		"CONNECT": "接続",
+		"DISCONNECT": "切断",
+		"FORGET": "削除",
+		"PAIR": "ペア設定",
+		"BACKSPACE": "バックスペース",
+		"CLEAR": "クリア",
+		"CANCEL": "キャンセル",
+		"OPEN": "オープン",
+		"CONNECTED": "接続済み",
+		"SAVED": "保存済み",
+		"PAIRED": "ペア設定済み",
+		"FOUND": "検出",
+		"NO_WIFI": "Wi-Fi デバイスがありません",
+		"WIFI_OFF": "Wi-Fi はオフです",
+		"WIFI_ON_NOT_CONNECTED": "Wi-Fi はオンですが未接続です",
+		"CONNECTED_TO": "{SSID} に接続済み",
+		"TURN_WIFI_OFF": "Wi-Fi をオフにする",
+		"TURN_WIFI_ON": "Wi-Fi をオンにする",
+		"NO_BLUETOOTH": "Bluetooth アダプターがありません",
+		"BLUETOOTH_OFF": "Bluetooth はオフです",
+		"SCANNING": "デバイスを検索中…",
+		"DEVICE_COUNT": "{NAME} · {COUNT} 台",
+		"TURN_BLUETOOTH_OFF": "Bluetooth をオフにする",
+		"TURN_BLUETOOTH_ON": "Bluetooth をオンにする",
+		"PASSWORD_TITLE": "{SSID} の Wi-Fi パスワード"
+	}
 }

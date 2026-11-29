@@ -34,7 +34,13 @@
         <GroupBoxTitle src_builtin="@/dashboard/settings.svg" translation="GENERAL_SETTINGS" />
 
         <label translation="DISPLAY_BRIGHTNESS" />
-        <Slider id="slider_brightness" width="300" height="24" min_value="0" max_value="140" />
+        <Slider id="slider_brightness" width="300" height="24" min_value="1" max_value="100" />
+
+        <div flex_direction="row" gap="8" align_items="center">
+          <label translation="APP_SETTINGS.LENS_SEPARATION_MM" />
+          <label id="label_ipd" text="–" weight="bold" />
+        </div>
+        <Slider id="slider_ipd" width="300" height="24" min_value="62" max_value="72" step="0.1" value="63.5" />
       </GroupBox>
 
       <!-- color keying -->

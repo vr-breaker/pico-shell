@@ -84,7 +84,9 @@ impl MonadoWatchMetrics {
 
     /// The discards before the PC's hiding arrives here are the hiding's, not drops
     fn trim_trailing_drops(&mut self) {
-        while self.cpu_ms.back() == Some(&SAMPLE_DROPPED) && self.gpu_ms.back() == Some(&SAMPLE_DROPPED) {
+        while self.cpu_ms.back() == Some(&SAMPLE_DROPPED)
+            && self.gpu_ms.back() == Some(&SAMPLE_DROPPED)
+        {
             self.cpu_ms.pop_back();
             self.gpu_ms.pop_back();
             self.cpu_ms_count -= 1;
@@ -210,9 +212,13 @@ impl MonadoWatchMetrics {
                                     .when_delivered_ns
                                     .saturating_sub(p.delivered_ns)
                                     .saturating_sub(
-                                        frame.when_wait_woke_ns.saturating_sub(frame.when_predicted_ns),
+                                        frame
+                                            .when_wait_woke_ns
+                                            .saturating_sub(frame.when_predicted_ns),
                                     )
-                                    .saturating_sub(p.submit_begin_ns.saturating_sub(p.delivered_ns))
+                                    .saturating_sub(
+                                        p.submit_begin_ns.saturating_sub(p.delivered_ns),
+                                    )
                             });
                         let cpu_ms = cycle_ns.unwrap_or(0).max(render_ns) as f32 / 1_000_000.0;
                         self.latest_cpu_ms = Some(cpu_ms);

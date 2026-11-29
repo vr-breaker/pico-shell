@@ -101,6 +101,9 @@ public:
 	uint8_t bit_depth = 10;
 
 	bool passthrough_enabled = false;
+	// Draw the PICO 4 room view camera behind the shell. The Frame Shell dashboard's camera
+	// background setting changes it; the driver stops streaming while it is off.
+	bool roomview_enabled = true;
 	// XR_META_boundary_visibility, the boundary is always shown outside passthrough
 	bool passthrough_boundary_enabled = false;
 	bool mic_unprocessed_audio = false;

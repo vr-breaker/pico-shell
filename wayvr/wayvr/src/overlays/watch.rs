@@ -91,6 +91,7 @@ pub fn create_watch(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig> {
 
     sets_or_overlays(&mut panel, app);
     init_metrics(&mut panel);
+    init_recording(&mut panel);
 
     let doc_params = ParseDocumentParams {
         globals: panel.layout.state.globals.clone(),
@@ -219,6 +220,60 @@ pub fn create_watch(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig> {
     })
 }
 
+fn init_recording(panel: &mut GuiPanel<WatchState>) {
+    let Ok(row) = panel.parser_state.get_widget_id("recording_row") else {
+        log::warn!("Watch: recording_row not found");
+        return;
+    };
+    let Ok(label) = panel.parser_state.get_widget_id("recording_time") else {
+        log::warn!("Watch: recording_time not found");
+        return;
+    };
+    let Ok(root) = panel.parser_state.get_widget_id("watch_panel") else {
+        log::warn!("Watch: watch_panel not found for recording row");
+        return;
+    };
+
+    // The client publishes the elapsed time once a second; half-second ticks
+    // keep the row appearing immediately after a recording starts.
+    panel
+        .timers
+        .push(GuiTimer::new(Duration::from_millis(500), 2));
+    let last_text = std::cell::RefCell::new(String::new());
+    panel.add_event_listener(
+        root,
+        EventListenerKind::InternalStateChange,
+        Box::new(move |common, _, _, _| {
+            let state = crate::frame_shell::capture::state();
+            common.alterables.set_widget_visible(row, state.recording);
+            if state.recording {
+                let text = format_elapsed(state.elapsed_ms);
+                let mut last = last_text.borrow_mut();
+                if *last != text {
+                    last.clone_from(&text);
+                    if let Some(mut widget) = common.state.widgets.get_as::<WidgetLabel>(label) {
+                        widget.set_text(common, Translation::from_raw_text(&text));
+                    }
+                }
+            }
+            common.alterables.mark_redraw();
+            Ok(EventResult::Pass)
+        }),
+    );
+}
+
+fn format_elapsed(ms: u64) -> String {
+    let seconds = ms / 1000;
+    let hours = seconds / 3600;
+    let minutes = seconds / 60 % 60;
+    let seconds = seconds % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes:02}:{seconds:02}")
+    }
+}
+
 fn sets_or_overlays(panel: &mut GuiPanel<WatchState>, app: &mut AppState) {
     let visible = if app.session.config.sets_on_watch {
         [false, true]
@@ -258,8 +313,17 @@ fn init_metrics(panel: &mut GuiPanel<WatchState>) {
         "metrics_source_label",
     ]
     .map(id);
-    let graph = |name: &str| panel.parser_state.fetch_component_as::<ComponentBarGraph>(name).ok();
-    let graphs = [graph("cpu_frametime_graph"), graph("gpu_frametime_graph"), graph("net_graph")];
+    let graph = |name: &str| {
+        panel
+            .parser_state
+            .fetch_component_as::<ComponentBarGraph>(name)
+            .ok()
+    };
+    let graphs = [
+        graph("cpu_frametime_graph"),
+        graph("gpu_frametime_graph"),
+        graph("net_graph"),
+    ];
     let perf_section = id("perf_section");
     if labels.iter().all(Option::is_none) && graphs.iter().all(Option::is_none) {
         return;
@@ -304,7 +368,9 @@ impl WatchMetrics {
             let _ = monado.set_metrics_enabled(true);
         }
         if let Some(section) = self.perf_section
-            && self.perf_visible_until.is_some_and(|until| Instant::now() >= until)
+            && self
+                .perf_visible_until
+                .is_some_and(|until| Instant::now() >= until)
         {
             self.perf_visible_until = None;
             common.alterables.set_widget_visible(section, false);
@@ -315,10 +381,12 @@ impl WatchMetrics {
             .watch_data
             .latest_notification
             .as_ref()
-            .map(|notification| match (notification.title.is_empty(), notification.body.is_empty()) {
-                (_, true) => notification.title.clone(),
-                (true, _) => notification.body.clone(),
-                _ => format!("{}   {}", notification.title, notification.body),
+            .map(|notification| {
+                match (notification.title.is_empty(), notification.body.is_empty()) {
+                    (_, true) => notification.title.clone(),
+                    (true, _) => notification.body.clone(),
+                    _ => format!("{}   {}", notification.title, notification.body),
+                }
             })
             .unwrap_or_default();
         self.label(common, NOTIFICATION, &notification);
@@ -349,8 +417,18 @@ impl WatchMetrics {
             }
             let fps_avg = (!self.fps_history.is_empty())
                 .then(|| self.fps_history.iter().sum::<f32>() / self.fps_history.len() as f32);
-            self.label(common, FPS_CURRENT, &metrics.fps_current.map_or_else(|| "--".into(), |v| format!("{v:.0}")));
-            self.label(common, FPS_AVG, &fps_avg.map_or_else(|| "AVG --".into(), |v| format!("AVG {v:.1}")));
+            self.label(
+                common,
+                FPS_CURRENT,
+                &metrics
+                    .fps_current
+                    .map_or_else(|| "--".into(), |v| format!("{v:.0}")),
+            );
+            self.label(
+                common,
+                FPS_AVG,
+                &fps_avg.map_or_else(|| "AVG --".into(), |v| format!("AVG {v:.1}")),
+            );
             if self.perf_section.is_some() && self.perf_visible_until.is_none() {
                 return;
             }
@@ -376,10 +454,12 @@ impl WatchMetrics {
                         graph.clear();
                         self.seen[i] = 0;
                     }
-                    self.seen[i] = push_new_graph_values(graph, values, count, self.seen[i], limits);
+                    self.seen[i] =
+                        push_new_graph_values(graph, values, count, self.seen[i], limits);
                 }
             }
-            let format_ms = |value: Option<f32>| value.map_or_else(|| "--".into(), |v| format!("{v:.1} ms"));
+            let format_ms =
+                |value: Option<f32>| value.map_or_else(|| "--".into(), |v| format!("{v:.1} ms"));
             self.label(common, CPU_VALUE, &format_ms(metrics.latest_cpu_ms));
             self.label(common, GPU_VALUE, &format_ms(metrics.latest_gpu_ms));
             self.label(common, NET_VALUE, &format_ms(metrics.latest_net_ms));

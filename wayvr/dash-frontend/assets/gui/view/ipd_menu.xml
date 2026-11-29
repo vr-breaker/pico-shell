@@ -1,0 +1,13 @@
+<layout version="2">
+  <elements>
+    <div flex_direction="column" width="100%" padding="8" gap="12">
+      <label id="ipd_value" text="–" size="14" />
+      <Slider id="slider_ipd" width="100%" height="24" min_value="62" max_value="72" step="0.1" value="63.5" />
+      <div flex_direction="row" gap="8" width="100%">
+        <Button id="ipd_minus" text="- 0.5 mm" width="100%" />
+        <Button id="ipd_plus" text="+ 0.5 mm" width="100%" />
+      </div>
+      <label text="The lenses move to the slider's value." size="12" />
+    </div>
+  </elements>
+</layout>

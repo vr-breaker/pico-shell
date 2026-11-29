@@ -5,6 +5,7 @@ use wgui::{
 	assets::AssetPathRef,
 	components::{
 		ComponentTrait, button::ComponentButton, checkbox::ComponentCheckbox, radio_group::ComponentRadioGroup,
+		slider::ComponentSlider,
 	},
 	globals::WguiGlobals,
 	i18n::Translation,
@@ -31,6 +32,7 @@ enum Task {
 	SetRes(AppResMode),
 	SetOrientation(AppOrientationMode),
 	SetAutoStart(bool),
+	SetFramePortScale(f32),
 	Launch,
 	PinApp,
 	UnpinApp,
@@ -42,6 +44,8 @@ struct LaunchParams<'a, T> {
 	pos_mode: AppPosMode,
 	res_mode: AppResMode,
 	orientation_mode: AppOrientationMode,
+	frameport_package: Option<&'a str>,
+	frameport_scale: f32,
 	globals: &'a WguiGlobals,
 	frontend_tasks: &'a FrontendTasks,
 	interface: &'a mut BoxDashInterface<T>,
@@ -69,6 +73,9 @@ pub struct View {
 	pos_mode: AppPosMode,
 	res_mode: AppResMode,
 	orientation_mode: AppOrientationMode,
+
+	frameport_package: Option<String>,
+	frameport_scale: f32,
 
 	pinned_app: Option<PinnedApp>,
 
@@ -128,6 +135,21 @@ impl View {
 		let tasks = Tasks::new();
 
 		tasks.handle_button(&btn_launch, Task::Launch);
+
+		let frameport_package = wlx_common::frameport::package_from_entry(&params.entry);
+		let mut frameport_scale = 1.0;
+		if let Some(package) = &frameport_package {
+			frameport_scale = wlx_common::frameport::scale(package).unwrap_or(1.0);
+			let slider = state.fetch_component_as::<ComponentSlider>("slider_frameport_scale")?;
+			slider.set_value_primary(&mut params.layout.common(), frameport_scale);
+			slider.on_value_changed({
+				let tasks = tasks.clone();
+				Box::new(move |_, ev| tasks.push(Task::SetFramePortScale(ev.value)))
+			});
+		} else {
+			let id = state.get_widget_id("frameport_scale_section")?;
+			params.layout.remove_widget(id);
+		}
 
 		if params.pinned_app.is_some() {
 			// "Unpin app"
@@ -287,6 +309,8 @@ impl View {
 			pos_mode,
 			res_mode,
 			orientation_mode,
+			frameport_package,
+			frameport_scale,
 			auto_start,
 			entry: params.entry,
 			frontend_tasks: params.frontend_tasks.clone(),
@@ -305,6 +329,7 @@ impl View {
 					Task::SetRes(mode) => self.res_mode = mode,
 					Task::SetOrientation(mode) => self.orientation_mode = mode,
 					Task::SetAutoStart(auto_start) => self.auto_start = auto_start,
+					Task::SetFramePortScale(scale) => self.frameport_scale = scale,
 					Task::Launch => self.action_launch(interface, data),
 					Task::PinApp => {
 						self.action_pin_app(interface.general_config(data));
@@ -373,6 +398,8 @@ impl View {
 			res_mode: self.res_mode,
 			pos_mode: self.pos_mode,
 			orientation_mode: self.orientation_mode,
+			frameport_package: self.frameport_package.as_deref(),
+			frameport_scale: self.frameport_scale,
 			auto_start: self.auto_start,
 			interface,
 			data,
@@ -426,6 +453,10 @@ impl View {
 		userdata.insert("desktop-entry".to_string(), serde_json::to_string(params.application)?);
 
 		let resolution = Self::calculate_resolution(params.res_mode, params.orientation_mode);
+
+		if let Some(package) = params.frameport_package {
+			wlx_common::frameport::set_scale(package, params.frameport_scale)?;
+		}
 
 		params.interface.process_launch(
 			params.data,

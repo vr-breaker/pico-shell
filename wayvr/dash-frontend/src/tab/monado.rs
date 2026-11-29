@@ -12,9 +12,11 @@ use wgui::{
 	},
 	drawing::Color,
 	globals::WguiGlobals,
+	i18n::Translation,
 	layout::{Layout, WidgetID},
 	parser::{self, Fetchable, ParseDocumentParams, ParserState, TemplateParams},
 	task::Tasks,
+	widget::label::WidgetLabel,
 };
 use wlx_common::{
 	config::GeneralConfig,
@@ -22,7 +24,7 @@ use wlx_common::{
 };
 
 use crate::{
-	frontend::Frontend,
+	frontend::{Frontend, FrontendTask},
 	tab::{Tab, TabType},
 };
 
@@ -47,11 +49,13 @@ impl TabNameEnum {
 #[derive(Clone)]
 enum Task {
 	SetBrightness(f32),
+	SetIpd(f32),
 	SetTab(TabNameEnum),
 
 	// `ProcessList` tab
 	ProcessListRefresh,
 	ProcessListFocusClient(i64),
+	ProcessListTerminate(i64, bool),
 
 	// `DebugTimings` tab
 	DebugTimingsRefreshSessionList,
@@ -162,6 +166,11 @@ impl<T> Tab<T> for TabMonado<T> {
 						process_list.focus_client(frontend, data, client_id, &self.tasks)?;
 					}
 				}
+				Task::ProcessListTerminate(client_id, kill) => {
+					if let Subtab::ProcessList(process_list) = &mut self.subtab {
+						process_list.terminate_client(frontend, data, client_id, kill, &self.tasks)?;
+					}
+				}
 				Task::DebugTimingsRefreshSessionList => {
 					if let Subtab::DebugTimings(tab) = &mut self.subtab {
 						tab.refresh_session_list(&mut frontend.layout, &self.tasks)?;
@@ -181,6 +190,7 @@ impl<T> Tab<T> for TabMonado<T> {
 					}
 				}
 				Task::SetBrightness(brightness) => self.set_brightness(frontend, data, brightness),
+				Task::SetIpd(mm) => self.set_ipd(frontend, data, mm),
 				Task::SetTab(tab) => {
 					frontend.layout.remove_children(self.id_content);
 					match tab {
@@ -214,7 +224,12 @@ impl<T> Tab<T> for TabMonado<T> {
 					self.tasks.push(Task::ProcessListRefresh);
 				}
 			}
-			Subtab::GeneralSettings(_) => {}
+			Subtab::GeneralSettings(tab) => {
+				// Every third of a second or so, follow the lenses.
+				if self.ticks.is_multiple_of(30) {
+					tab.update_ipd(frontend, data)?;
+				}
+			}
 			Subtab::DebugTimings(timings) => {
 				timings.update(&self.tasks, data, frontend)?;
 			}
@@ -293,6 +308,16 @@ impl SubtabGeneralSettings {
 			});
 		}
 
+		// The lens motor's position; the slider holds the target while the label shows
+		// where the lenses actually got to.
+		let ipd = frontend.interface.hmd_stats(data).ipd;
+		let slider_ipd = state.fetch_component_as::<ComponentSlider>("slider_ipd")?;
+		slider_ipd.set_value_primary(&mut frontend.layout.common(), if ipd > 0.0 { ipd } else { 63.5 });
+		slider_ipd.on_value_changed({
+			let tasks = tasks.clone();
+			Box::new(move |_common, e| tasks.push(Task::SetIpd(e.value)))
+		});
+
 		let config = frontend.interface.general_config(data);
 
 		let cs_keying = state.fetch_component_as::<ComponentColorSelector>("cs_keying")?;
@@ -350,6 +375,23 @@ impl SubtabGeneralSettings {
 			slider_keying_value_range,
 			cs_keying,
 		})
+	}
+
+	fn update_ipd<T>(&mut self, frontend: &mut Frontend<T>, data: &mut T) -> anyhow::Result<()> {
+		let actual = frontend.interface.hmd_stats(data).ipd;
+		let text = if actual > 0.0 {
+			format!("{actual:.2} mm")
+		} else {
+			"–".to_owned()
+		};
+		let Ok(label) = self.state.fetch_widget(&frontend.layout.state, "label_ipd") else {
+			return Ok(());
+		};
+		label
+			.widget
+			.cast::<WidgetLabel>()?
+			.set_text(&mut frontend.layout.common(), Translation::from_raw_text(&text));
+		Ok(())
 	}
 
 	fn chroma_update(&mut self, config: &mut GeneralConfig) {
@@ -685,6 +727,11 @@ impl SubtabProcessList {
 			})
 		});
 
+		let btn_terminate = state_cell.fetch_component_as::<ComponentButton>("btn_terminate")?;
+		tasks.handle_button(&btn_terminate, Task::ProcessListTerminate(client.id, false));
+		let btn_kill = state_cell.fetch_component_as::<ComponentButton>("btn_kill")?;
+		tasks.handle_button(&btn_kill, Task::ProcessListTerminate(client.id, true));
+
 		self.cells.push(state_cell);
 
 		Ok(())
@@ -699,6 +746,26 @@ impl SubtabProcessList {
 	) -> anyhow::Result<()> {
 		frontend.interface.monado_client_focus(data, client_id)?;
 		tasks.push(Task::ProcessListRefresh);
+		Ok(())
+	}
+
+	fn terminate_client<T>(
+		&mut self,
+		frontend: &mut Frontend<T>,
+		data: &mut T,
+		client_id: i64,
+		kill: bool,
+		tasks: &Tasks<Task>,
+	) -> anyhow::Result<()> {
+		let result = frontend.interface.monado_client_terminate(data, client_id, kill);
+		match result {
+			Ok(()) => tasks.push(Task::ProcessListRefresh),
+			Err(e) => {
+				frontend.tasks.push(FrontendTask::PushToast(Translation::from_raw_text_string(format!(
+					"Failed to terminate client {client_id}: {e}"
+				))));
+			}
+		}
 		Ok(())
 	}
 
@@ -751,5 +818,13 @@ impl<T> TabMonado<T> {
 
 	fn set_brightness(&mut self, frontend: &mut Frontend<T>, data: &mut T, brightness: f32) {
 		frontend.interface.monado_brightness_set(data, brightness);
+	}
+
+	fn set_ipd(&mut self, frontend: &mut Frontend<T>, data: &mut T, mm: f32) {
+		if let Err(e) = frontend.interface.ipd_set(data, mm) {
+			frontend.tasks.push(FrontendTask::PushToast(Translation::from_raw_text_string(format!(
+				"IPD: {e}"
+			))));
+		}
 	}
 }

@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define FRAME_SHELL_ABI_VERSION 7
+#define FRAME_SHELL_ABI_VERSION 8
 
 // ---- Headset: WiVRn client <-> WayVR ----
 
@@ -61,6 +61,28 @@ typedef struct frame_runtime_client {
     bool overlay, visible, primary;
 } frame_runtime_client;
 
+// Screenshot/recording state. The client owns the GPU capture and hardware
+// encoder; the shell only displays the state and forwards the settings.
+typedef enum frame_capture_event {
+    FRAME_CAPTURE_NONE = 0,
+    FRAME_CAPTURE_SCREENSHOT = 1,
+    FRAME_CAPTURE_RECORD_START = 2,
+    FRAME_CAPTURE_RECORD_STOP = 3,
+    FRAME_CAPTURE_ERROR = 4
+} frame_capture_event;
+
+typedef struct frame_capture_state
+{
+    bool recording;
+    uint64_t started_ns; // CLOCK_MONOTONIC at recording start, 0 when idle
+    uint64_t elapsed_ms;
+    uint32_t width, height;
+    uint32_t generation; // increments whenever event changes
+    frame_capture_event event;
+    char path[512];  // last screenshot or recording
+    char error[256]; // empty unless event is FRAME_CAPTURE_ERROR
+} frame_capture_state;
+
 // What the client offers the shell, callable from any thread while run() hasn't returned
 typedef struct frame_shell_host
 {
@@ -100,6 +122,8 @@ typedef struct frame_shell_api
 	void (*drag_offset)(float * out);
 	// A debug record for wayvr_ipc::metrics: dropped unless something reads them; strings are borrowed for this call
 	void (*metric)(const char * stream, const char * stage, uint64_t seq, uint64_t bytes);
+	// Screenshot/recording state, called from the client's render thread
+	void (*capture_state)(const frame_capture_state * state);
 } frame_shell_api;
 
 typedef const frame_shell_api * (*frame_shell_api_fn)(void);

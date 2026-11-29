@@ -134,6 +134,7 @@
 		"TITLE_SCREENCAST_FAIL": "Could not start screen cast source!",
 		"CANNOT_ADD_SET": "Cannot add set!",
 		"CANNOT_REMOVE_SET": "Cannot remove set!",
+		"CLOSING_APP": "Closing app",
 		"STEAMVR_DASH_TITLE": "SteamVR Dashboard Open",
 		"STEAMVR_DASH_TEXT": "Close SteamVR dashboard to start using WayVR.",
 		"WAYVR_RUNNING_TITLE": "WayVR is running!",
@@ -149,12 +150,14 @@
 		"MAXIMUM_SETS_REACHED": "Maximum number of sets reached.",
 		"NO_KEYMAPS_CONFIGURED": "No keyboard layouts configured",
 		"NO_KEYMAPS_CONFIGURED_HELP": "Check the wayvr.org on how to set up your keyboard layouts!",
+		"NO_RUNNING_APP": "No app is running",
 		"NO_SET_SELECTED": "No set is selected.",
 		"ONE_CONTROLLER_ON_FLOOR": "Place one controller on the floor!"
 	},
 	"WATCH": {
 		"ADD_NEW_SET": "Add a new set",
 		"CLEANUP_MIRRORS": "Remove mirrors that are\nnot currently visible",
+		"CLOSE_APP": "Close the running app",
 		"DASHBOARD": "Dashboard",
 		"EDIT_MODE": "Edit Mode",
 		"FIX_FLOOR": "Fix floor level",
@@ -184,5 +187,20 @@
 		"SELECT_SCREEN_CAST_FOR": "Select screen cast for display {DISPLAY}",
 		"CANNOT_CAPTURE_KBD_MOUSE": "Could not initialize keyboard/mouse capture!\nCheck that your user is in the 'input' group.",
 		"WE_ARE_GRABBING": "WayVR has your keyboard and mouse!\nPress Super+Z to release."
+	},
+	"APP_LAUNCHER": {
+		"LAUNCH": "Launch",
+		"STOP": "Stop",
+		"FORCE_STOP": "Force stop",
+		"UNPIN": "Unpin"
+	},
+	"CAPTURE": {
+		"SCREENSHOT_SAVED": "Screenshot saved",
+		"SAVED_TO_PICTURES": "Saved to Pictures/FrameShell",
+		"RECORDING_STARTED": "Recording started",
+		"RECORDING_STOPPED": "Recording stopped",
+		"SAVED_TO_VIDEOS": "Saved to Videos/FrameShell",
+		"FAILED": "Capture failed",
+		"ENCODER_UNAVAILABLE": "Hardware encoder unavailable"
 	}
 }

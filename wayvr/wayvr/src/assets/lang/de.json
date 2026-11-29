@@ -133,6 +133,8 @@
 		"TITLE_SCREENCAST_FAIL": "Bildschirmübertragung konnte nicht gestartet werden!",
 		"CANNOT_ADD_SET": "Set konnte nicht hinzugefügt werden!",
 		"CANNOT_REMOVE_SET": "Set konnte nicht entfernt werden!",
+		"CLOSING_APP": "App wird geschlossen",
+		"NO_RUNNING_APP": "Keine App läuft",
 		"DEFAULT_TITLE": "Benachrichtigung",
 		"EMPTY_SET": "Leeres Set!",
 		"ERROR": "Fehler",
@@ -152,6 +154,7 @@
 	"WATCH": {
 		"ADD_NEW_SET": "Neues Set hinzufügen",
 		"CLEANUP_MIRRORS": "Nicht sichtbare\nSpiegelungen entfernen",
+		"CLOSE_APP": "Laufende App schließen",
 		"DASHBOARD": "Dashboard",
 		"EDIT_MODE": "Bearbeitungsmodus",
 		"FIX_FLOOR": "Bodenhöhe fixieren",
@@ -181,5 +184,20 @@
 		"SELECT_SCREEN_CAST_FOR": "Screen-Cast für Display {DISPLAY} auswählen",
 		"CANNOT_CAPTURE_KBD_MOUSE": "Tastatur/Maus-Erfassung konnte nicht initialisiert werden!\nPrüfe, ob dein Benutzer in der Gruppe 'input' ist.",
 		"WE_ARE_GRABBING": "WayVR steuert jetzt deine Tastatur und Maus!\nDrücke Super+Z, um die Steuerung freizugeben."
+	},
+	"APP_LAUNCHER": {
+		"LAUNCH": "Starten",
+		"STOP": "Beenden",
+		"FORCE_STOP": "Erzwungen beenden",
+		"UNPIN": "Anheften aufheben"
+	},
+	"CAPTURE": {
+		"SCREENSHOT_SAVED": "Screenshot gespeichert",
+		"SAVED_TO_PICTURES": "Gespeichert unter Bilder/FrameShell",
+		"RECORDING_STARTED": "Aufnahme gestartet",
+		"RECORDING_STOPPED": "Aufnahme beendet",
+		"SAVED_TO_VIDEOS": "Gespeichert unter Videos/FrameShell",
+		"FAILED": "Aufnahme fehlgeschlagen",
+		"ENCODER_UNAVAILABLE": "Hardware-Encoder nicht verfügbar"
 	}
 }

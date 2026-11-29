@@ -3,6 +3,7 @@ use strum::EnumCount;
 use crate::frontend::Frontend;
 
 pub mod apps;
+pub mod connections;
 pub mod donate;
 pub mod games;
 pub mod home;
@@ -16,6 +17,7 @@ pub enum TabType {
 	Home,
 	Apps,
 	Games,
+	Connections,
 	Monado,
 	Wivrn,
 	Settings,

@@ -107,7 +107,11 @@ fn call_steam(arg: &str) -> anyhow::Result<()> {
 	// With a launch environment Steam starts from this process (xdg-open's handlers can drop the environment),
 	// without opening its window
 	if let Some(env) = LAUNCH_ENV.get() {
-		std::process::Command::new("steam").arg("-silent").arg(arg).envs(env.iter().cloned()).spawn()?;
+		std::process::Command::new("steam")
+			.arg("-silent")
+			.arg(arg)
+			.envs(env.iter().cloned())
+			.spawn()?;
 		return Ok(());
 	}
 	match std::process::Command::new("xdg-open").arg(arg).spawn() {

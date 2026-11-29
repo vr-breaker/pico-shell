@@ -1,0 +1,84 @@
+<layout version="2">
+  <include src="@/gui/t_group_box.xml" />
+
+  <template name="NetworkCell">
+    <GroupBox>
+      <div flex_direction="row" align_items="center" gap="8" width="100%" flex_wrap="wrap">
+        <label id="ssid" text="${ssid}" weight="bold" min_width="200" />
+        <label id="signal" text="${signal}" min_width="60" />
+        <label id="security" text="${security}" min_width="110" />
+        <label id="state" text="${state}" min_width="90" />
+        <div flex_grow="1" />
+        <Button id="btn_action" translation="CONNECTIONS_TAB.CONNECT" width="110" height="32" />
+        <Button id="btn_forget" translation="CONNECTIONS_TAB.FORGET" width="90" height="32" />
+      </div>
+    </GroupBox>
+  </template>
+
+  <template name="DeviceCell">
+    <GroupBox>
+      <div flex_direction="row" align_items="center" gap="8" width="100%" flex_wrap="wrap">
+        <label id="name" text="${name}" weight="bold" min_width="200" />
+        <label id="address" text="${address}" min_width="150" />
+        <label id="state" text="${state}" min_width="90" />
+        <div flex_grow="1" />
+        <Button id="btn_pair" translation="CONNECTIONS_TAB.PAIR" width="80" height="32" />
+        <Button id="btn_action" translation="CONNECTIONS_TAB.CONNECT" width="110" height="32" />
+        <Button id="btn_forget" translation="CONNECTIONS_TAB.FORGET" width="90" height="32" />
+      </div>
+    </GroupBox>
+  </template>
+
+  <template name="Key">
+    <Button id="key" text="${key}" width="34" height="30" />
+  </template>
+
+  <elements>
+    <div flex_direction="column" gap="8" width="100%">
+      <!-- Wi-Fi -->
+      <GroupBox>
+        <div flex_direction="row" align_items="center" gap="8" width="100%" flex_wrap="wrap">
+          <sprite src_builtin="@/dashboard/wifi.svg" width="24" height="24" color="secondary" />
+          <label translation="CONNECTIONS_TAB.WIFI" weight="bold" size="18" color="secondary" />
+          <div flex_grow="1" />
+          <Button id="wifi_toggle" translation="CONNECTIONS_TAB.WIFI" width="130" height="32" />
+          <Button id="wifi_scan" translation="CONNECTIONS_TAB.SCAN" width="90" height="32" />
+        </div>
+        <rectangle color="outline" width="100%" height="2" />
+        <label id="wifi_status" />
+        <label id="wifi_error" color="danger" />
+        <div id="wifi_list" flex_direction="column" gap="4" width="100%" />
+      </GroupBox>
+
+      <!-- Wi-Fi password, hidden until a secured network is chosen -->
+      <div id="password_panel">
+        <GroupBox>
+          <label id="password_title" weight="bold" />
+          <label id="password_value" text="" />
+          <div id="keys" flex_direction="row" flex_wrap="wrap" gap="4" width="100%" />
+          <div flex_direction="row" gap="8">
+            <Button id="pw_backspace" translation="CONNECTIONS_TAB.BACKSPACE" width="110" />
+            <Button id="pw_clear" translation="CONNECTIONS_TAB.CLEAR" width="90" />
+            <Button id="pw_cancel" translation="CONNECTIONS_TAB.CANCEL" width="100" />
+            <Button id="pw_connect" translation="CONNECTIONS_TAB.CONNECT" width="120" />
+          </div>
+        </GroupBox>
+      </div>
+
+      <!-- Bluetooth -->
+      <GroupBox>
+        <div flex_direction="row" align_items="center" gap="8" width="100%" flex_wrap="wrap">
+          <sprite src_builtin="@/dashboard/bluetooth.svg" width="24" height="24" color="secondary" />
+          <label translation="CONNECTIONS_TAB.BLUETOOTH" weight="bold" size="18" color="secondary" />
+          <div flex_grow="1" />
+          <Button id="bt_toggle" translation="CONNECTIONS_TAB.BLUETOOTH" width="130" height="32" />
+          <Button id="bt_scan" translation="CONNECTIONS_TAB.SCAN" width="90" height="32" />
+        </div>
+        <rectangle color="outline" width="100%" height="2" />
+        <label id="bt_status" />
+        <label id="bt_error" color="danger" />
+        <div id="bt_list" flex_direction="column" gap="4" width="100%" />
+      </GroupBox>
+    </div>
+  </elements>
+</layout>

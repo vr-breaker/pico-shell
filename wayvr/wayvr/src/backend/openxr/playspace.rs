@@ -1,5 +1,6 @@
 use glam::{Affine3A, Mat3A, Quat, Vec3, Vec3A, vec3a};
-use libmonado::{Monado, Pose, ReferenceSpaceType};
+use libmonado::{ClientLogic, ClientState, Monado, Pose, ReferenceSpaceType};
+use std::sync::atomic::{AtomicU64, Ordering};
 use wgui::log::LogErr;
 
 use crate::{
@@ -19,6 +20,88 @@ struct MoverData<T> {
     hand_pose: T,
 }
 
+/// The Monado client that was primary before quick passthrough switched to the shell; 0 = none.
+static QUICK_PREVIOUS_PRIMARY: AtomicU64 = AtomicU64::new(0);
+/// The WiVRn client's Monado application name, as reported by the runtime.
+const QUICK_SHELL_CLIENT_NAME: &str = "WiVRn";
+
+/// Monado only recomputes which main application is visible when a client session connects or
+/// disconnects. A short-lived libmonado connection makes the IPC server deactivate it and flush
+/// the new primary client to the compositor and every client.
+fn flush_monado_client_state() {
+    if let Ok(monado) = Monado::auto_connect() {
+        drop(monado);
+    }
+}
+
+/// Monado only displays the primary main application. While quick passthrough is on, make the
+/// WiVRn client primary so its camera layer is composited, and hide a running VR app (for
+/// example FramePlayerX) for the look around. The previous primary is restored when it ends.
+fn quick_passthrough_focus(app: &mut AppState, on: bool) {
+    let Some(state) = app.monado_state.as_mut() else {
+        return;
+    };
+    let monado = &mut state.ipc;
+    let mut clients = match monado.clients() {
+        Ok(clients) => clients.into_iter().collect::<Vec<_>>(),
+        Err(e) => {
+            log::warn!("Quick passthrough: cannot list Monado clients: {e:?}");
+            return;
+        }
+    };
+
+    if on {
+        let mut ours = None;
+        let mut previous = 0;
+        for client in &mut clients {
+            let Ok(client_state) = client.state() else {
+                continue;
+            };
+            if client_state.contains(ClientState::ClientSessionOverlay) {
+                continue;
+            }
+            let Ok(name) = client.name() else {
+                continue;
+            };
+            if name == QUICK_SHELL_CLIENT_NAME {
+                ours = Some(client.id());
+            } else if previous == 0 && client_state.contains(ClientState::ClientSessionFocused) {
+                previous = client.id();
+            }
+        }
+        QUICK_PREVIOUS_PRIMARY.store(previous as u64, Ordering::Relaxed);
+        let Some(ours) = ours else {
+            log::warn!("Quick passthrough: WiVRn client not found");
+            return;
+        };
+        for client in &mut clients {
+            if client.id() == ours {
+                match client.set_primary() {
+                    Ok(()) => log::info!("Quick passthrough: WiVRn is now the primary client"),
+                    Err(e) => log::warn!("Quick passthrough: cannot make WiVRn primary: {e:?}"),
+                }
+                break;
+            }
+        }
+        flush_monado_client_state();
+    } else {
+        let previous = QUICK_PREVIOUS_PRIMARY.swap(0, Ordering::Relaxed);
+        if previous == 0 {
+            return;
+        }
+        for client in &mut clients {
+            if u64::from(client.id()) == previous {
+                match client.set_primary() {
+                    Ok(()) => log::info!("Quick passthrough: restored primary client {previous}"),
+                    Err(e) => log::warn!("Quick passthrough: cannot restore primary client: {e:?}"),
+                }
+                break;
+            }
+        }
+        flush_monado_client_state();
+    }
+}
+
 pub(super) struct PlayspaceMover {
     drag: Option<MoverData<Vec3A>>,
     rotate: Option<MoverData<Affine3A>>,
@@ -26,6 +109,10 @@ pub(super) struct PlayspaceMover {
     playspace_state: PlayspaceState,
     /// When the recenter action started being held, and whether it already recentered
     recenter_hold: Option<(std::time::Instant, bool)>,
+    /// A short press was released; it toggles the dashboard unless a second press makes it a double click
+    recenter_click: Option<std::time::Instant>,
+    /// The current press ended a double click, so its release must not count as a short press
+    recenter_swallow_release: bool,
     drag_offset: Affine3A,
     initialized: bool,
     saved_calibration: bool,
@@ -43,6 +130,8 @@ impl PlayspaceMover {
             gravity: SpaceGravity::new(),
             playspace_state: saved.unwrap_or_default(),
             recenter_hold: None,
+            recenter_click: None,
+            recenter_swallow_release: false,
             drag_offset: Affine3A::IDENTITY,
             initialized: false,
             saved_calibration,
@@ -92,16 +181,30 @@ impl PlayspaceMover {
 
         self.update_floor_estimate(app, overlays);
 
-        // Recenter on a held button (the Frame's Steam button), like SteamVR
-        if app
+        // The home button (the Frame's Steam button): hold to recenter, double click for quick
+        // passthrough, and a lone short press shows or hides the dashboard.
+        let now = std::time::Instant::now();
+        let recenter = app
             .input_state
             .pointers
             .iter()
-            .any(|pointer| pointer.now.recenter)
-        {
-            let (since, done) = self
-                .recenter_hold
-                .get_or_insert((std::time::Instant::now(), false));
+            .any(|pointer| pointer.now.recenter);
+        if recenter {
+            if self.recenter_click.take().is_some() {
+                // The client draws the camera above the stream; hide the overlay session's app
+                // windows here, since that session is composited above the client's layers.
+                // The client's main session is only displayed while it is Monado's primary
+                // application, so a running VR app (FramePlayerX) is switched out as well.
+                let on = crate::frame_shell::toggle_quick_passthrough();
+                log::info!(
+                    "Double click: quick passthrough {}",
+                    if on { "on" } else { "off" }
+                );
+                crate::frame_shell::send_command("roomview quick");
+                quick_passthrough_focus(app, on);
+                self.recenter_swallow_release = true;
+            }
+            let (since, done) = self.recenter_hold.get_or_insert((now, false));
             if !*done && since.elapsed() >= std::time::Duration::from_millis(1500) {
                 *done = true;
                 log::info!("Recenter (held)");
@@ -109,7 +212,14 @@ impl PlayspaceMover {
                 return;
             }
         } else if let Some((_, recentered)) = self.recenter_hold.take() {
-            if !recentered {
+            let swallowed = std::mem::take(&mut self.recenter_swallow_release);
+            if !recentered && !swallowed {
+                // Hold the dashboard toggle briefly in case this was the first of two clicks.
+                self.recenter_click = Some(now);
+            }
+        } else if let Some(released) = self.recenter_click {
+            if now.duration_since(released) >= std::time::Duration::from_millis(350) {
+                self.recenter_click = None;
                 app.tasks
                     .enqueue(TaskType::Overlay(OverlayTask::ToggleDashboard));
             }
@@ -369,14 +479,14 @@ impl PlayspaceMover {
         app: &mut AppState,
         overlays: &mut OverlayWindowManager<OpenXrOverlayData>,
         calibration: Affine3A,
-    ) {
+    ) -> bool {
         let Some(monado) = &mut app.monado_state else {
-            return;
+            return false;
         };
         let before = self.playspace_state.openxr_space_center * self.drag_offset;
         let after = calibration * self.drag_offset;
         if !apply_offset(after, &mut monado.ipc) {
-            return;
+            return false;
         }
         self.stop_moving();
         self.playspace_state.openxr_space_center = calibration;
@@ -385,6 +495,7 @@ impl PlayspaceMover {
             playspace_common::shift_world(overlays, &mut app.anchor, &before, &after);
         }
         crate::frame_shell::show_floor();
+        true
     }
 
     pub fn recenter(
@@ -404,7 +515,19 @@ impl PlayspaceMover {
             * self.drag_offset
             * Affine3A::from_rotation_translation(Quat::from_rotation_y(yaw), horizontal);
         let calibration = stage * self.drag_offset.inverse();
-        self.set_calibration(app, overlays, calibration);
+        if !self.set_calibration(app, overlays, calibration) {
+            return;
+        }
+        // Move every OpenXR client's LOCAL space to the new centre as well: a running game that never
+        // listens for reference-space events still sees the updated tracking origin. This also raises
+        // XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING, which WiVRn turns into its recenter flag
+        // for an app streamed from a PC.
+        if let Some(monado) = &mut app.monado_state {
+            match monado.ipc.recenter_local_spaces() {
+                Ok(()) => log::info!("Recenter: local spaces recentered"),
+                Err(e) => log::warn!("Recenter: cannot recenter local spaces: {e:?}"),
+            }
+        }
     }
 
     pub fn reset_offset(

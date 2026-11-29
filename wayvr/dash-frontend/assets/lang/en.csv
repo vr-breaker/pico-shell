@@ -21,6 +21,8 @@ APP_LAUNCHER.ASPECT.TALL,Tall,"Radio button in the App Launcher panel's Aspect s
 APP_LAUNCHER.ASPECT.WIDE,Wide,"Radio button in the App Launcher panel's Aspect section. Sets the window to a 16:9 aspect ratio (standard widescreen). Tooltip shows ""16:9""."
 APP_LAUNCHER.ASPECT_TITLE,Aspect,"Section header label above a row of 5 radio buttons (Wide, Semi-wide, Square, Semi-tall, Tall) in the App Launcher panel. Controls the window aspect ratio for the selected app."
 APP_LAUNCHER.AUTOSTART,Run automatically on startup,"Label on a checkbox in the App Launcher panel. When checked, the selected app will launch automatically when the Dash compositor starts."
+APP_LAUNCHER.FRAMEPORT_SCALE_HINT,"0.25× is fastest, 2.0× is sharpest. Applied when the game starts.","Hint under the FramePort render-scale slider in the App Launcher panel."
+APP_LAUNCHER.FRAMEPORT_SCALE_TITLE,Render scale (FramePort),"Section header above a slider in the App Launcher panel. Sets the render resolution of a FramePort game before it launches."
 APP_LAUNCHER.LAUNCH,Launch,Label on the primary (blue/primary color) button at the bottom of the App Launcher panel. Launches the selected app with the configured settings. Has a play icon next to it.
 APP_LAUNCHER.MODE.CAGE,Compatibility mode (Cage),"Radio button option in the App Launcher panel's mode selector (next to ""Native mode""). Sets the app to run in Cage compatibility mode."
 APP_LAUNCHER.MODE.NATIVE,Native mode,"Radio button option (default/checked) in the App Launcher panel's mode selector (next to ""Compatibility mode (Cage)""). Sets the app to run in native Wayland mode."
@@ -348,6 +350,7 @@ POWER_OPTIONS.SUSPEND_ARE_YOU_SURE,"Are you sure you want to put your computer t
 PROCESS.FORCE_KILL,Force-kill,Tooltip on the kill button in the running games list.
 PROCESS.STOP,Stop,Tooltip on the stop button in the running games list.
 PROCESS_LIST,Process list,Tab name and group box title in the Monado runtime process list section.
+CONNECTIONS,Connections,Tab label in the dashboard sidebar for the Wi-Fi and Bluetooth settings tab.
 REFRESH,Refresh,Tooltip on the refresh button in the running games list.
 REMOVE,Remove,Button label in the skymap already downloaded dialog and Whisper cleanup dialog to remove files.
 APPLY,Apply,Button label in the skymap already downloaded dialog to apply the selected skymap.
@@ -368,3 +371,72 @@ INSTALLED,"Installed","Installation flag (installed/not installed)"
 NOT_INSTALLED,"Not installed","Installation flag (installed/not installed)"
 YES,"Yes","Just a simple 'Yes' message, button in the dialog box"
 NO,"No","Just a simple 'No' message, button in the dialog box"
+APP_LAUNCHER.FRAMPORT_GAMES,FramePort games,Frame Shell port addition
+GAMES_TAB.RUNNING,Running games / VR sessions,Frame Shell port addition
+GAMES_TAB.FOCUS_VR,Focus VR session,Frame Shell port addition
+BATTERY_MENU.TOOLTIP,Battery / performance,Frame Shell port addition
+BATTERY_MENU.POWER_TEMPERATURE,Power / temperature,Frame Shell port addition
+BATTERY_MENU.PERFORMANCE,Performance,Frame Shell port addition
+BATTERY_MENU.MODE_STREAMING,Streaming optimized,Frame Shell port addition
+BATTERY_MENU.MODE_STANDARD,Standard,Frame Shell port addition
+CONNECTIONS_TAB.WIFI,Wi-Fi,Frame Shell port addition
+CONNECTIONS_TAB.BLUETOOTH,Bluetooth,Frame Shell port addition
+CONNECTIONS_TAB.SCAN,Scan,Frame Shell port addition
+CONNECTIONS_TAB.CONNECT,Connect,Frame Shell port addition
+CONNECTIONS_TAB.DISCONNECT,Disconnect,Frame Shell port addition
+CONNECTIONS_TAB.FORGET,Forget,Frame Shell port addition
+CONNECTIONS_TAB.PAIR,Pair,Frame Shell port addition
+CONNECTIONS_TAB.BACKSPACE,Backspace,Frame Shell port addition
+CONNECTIONS_TAB.CLEAR,Clear,Frame Shell port addition
+CONNECTIONS_TAB.CANCEL,Cancel,Frame Shell port addition
+CONNECTIONS_TAB.OPEN,Open,Frame Shell port addition
+CONNECTIONS_TAB.CONNECTED,Connected,Frame Shell port addition
+CONNECTIONS_TAB.SAVED,Saved,Frame Shell port addition
+CONNECTIONS_TAB.PAIRED,Paired,Frame Shell port addition
+CONNECTIONS_TAB.FOUND,Found,Frame Shell port addition
+CONNECTIONS_TAB.NO_WIFI,No Wi-Fi device,Frame Shell port addition
+CONNECTIONS_TAB.WIFI_OFF,Wi-Fi is off,Frame Shell port addition
+CONNECTIONS_TAB.WIFI_ON_NOT_CONNECTED,Wi-Fi is on; not connected,Frame Shell port addition
+CONNECTIONS_TAB.CONNECTED_TO,Connected to {SSID},Frame Shell port addition
+CONNECTIONS_TAB.TURN_WIFI_OFF,Turn Wi-Fi off,Frame Shell port addition
+CONNECTIONS_TAB.TURN_WIFI_ON,Turn Wi-Fi on,Frame Shell port addition
+CONNECTIONS_TAB.NO_BLUETOOTH,No Bluetooth adapter,Frame Shell port addition
+CONNECTIONS_TAB.BLUETOOTH_OFF,Bluetooth is off,Frame Shell port addition
+CONNECTIONS_TAB.SCANNING,Scanning for devices…,Frame Shell port addition
+CONNECTIONS_TAB.DEVICE_COUNT,{NAME} · {COUNT} device(s),Frame Shell port addition
+CONNECTIONS_TAB.TURN_BLUETOOTH_OFF,Turn Bluetooth off,Frame Shell port addition
+CONNECTIONS_TAB.TURN_BLUETOOTH_ON,Turn Bluetooth on,Frame Shell port addition
+CONNECTIONS_TAB.PASSWORD_TITLE,Wi-Fi password for {SSID},Frame Shell port addition
+GAMES_TAB.STEAM_NOT_FOUND,Steam library not found,Frame Shell port addition
+GAMES_TAB.CONNECTING_TO,Connecting to {HOST}…,Frame Shell port addition
+GAMES_TAB.NOT_ON_NETWORK,{HOST} is not on the network,Frame Shell port addition
+GAMES_TAB.NOT_CONNECTED_TO,Not connected to {HOST},Frame Shell port addition
+APP_SETTINGS.CAPTURE,Capture,Frame Shell capture addition
+APP_SETTINGS.CAPTURE_RESOLUTION,Video resolution,Frame Shell capture addition
+APP_SETTINGS.CAPTURE_RESOLUTION_HELP,"Recording size (16:9, left eye). 1080p is a good balance.",Frame Shell capture addition
+APP_SETTINGS.CAPTURE_MAX_DURATION,Maximum recording length,Frame Shell capture addition
+APP_SETTINGS.CAPTURE_MAX_DURATION_HELP,"Recording stops by itself at the limit. Unlimited records until you stop it.",Frame Shell capture addition
+APP_SETTINGS.CAPTURE_SCREENSHOT,Take screenshot,Frame Shell capture addition
+APP_SETTINGS.CAPTURE_SCREENSHOT_HELP,"Right controller: short press the capture button.",Frame Shell capture addition
+APP_SETTINGS.CAPTURE_RECORD_TOGGLE,Start / stop recording,Frame Shell capture addition
+APP_SETTINGS.CAPTURE_RECORD_TOGGLE_HELP,"Right controller: hold the capture button. The watch shows REC and the elapsed time.",Frame Shell capture addition
+APP_SETTINGS.OPTION.RES_720P,720p (1280×736),Frame Shell capture addition
+APP_SETTINGS.OPTION.RES_1080P,1080p (1920×1088),Frame Shell capture addition
+APP_SETTINGS.OPTION.RES_1440P,1440p (2560×1440),Frame Shell capture addition
+APP_SETTINGS.OPTION.DURATION_UNLIMITED,Unlimited,Frame Shell capture addition
+APP_SETTINGS.OPTION.DURATION_5M,5 minutes,Frame Shell capture addition
+APP_SETTINGS.OPTION.DURATION_15M,15 minutes,Frame Shell capture addition
+APP_SETTINGS.OPTION.DURATION_30M,30 minutes,Frame Shell capture addition
+APP_SETTINGS.OPTION.DURATION_60M,60 minutes,Frame Shell capture addition
+APP_SETTINGS.CAPTURE_PATH,"Screenshots: ~/Pictures/FrameShell
+Videos: ~/Videos/FrameShell",Frame Shell capture addition
+APP_SETTINGS.CAPTURE_AUDIO,Record audio,Frame Shell capture addition
+APP_SETTINGS.CAPTURE_AUDIO_HELP,"Captures device playback (the speaker monitor), not the microphone.",Frame Shell capture addition
+APP_SETTINGS.CAPTURE_FPS,Video frame rate,Frame Shell capture addition
+APP_SETTINGS.CAPTURE_FPS_HELP,30 FPS is the default; 60 FPS uses more encoder bandwidth.,Frame Shell capture addition
+APP_SETTINGS.OPTION.FPS_24,24 FPS,Frame Shell capture addition
+APP_SETTINGS.OPTION.FPS_30,30 FPS,Frame Shell capture addition
+APP_SETTINGS.OPTION.FPS_60,60 FPS,Frame Shell capture addition
+APP_SETTINGS.PRIVACY,Privacy,Frame Shell privacy addition
+APP_SETTINGS.BLOCK_EXTERNAL_NETWORK,Block external internet,Frame Shell privacy addition
+APP_SETTINGS.BLOCK_EXTERNAL_NETWORK_HELP,"Blocks all traffic outside the local network (RFC1918), including apps and the Android container. LAN devices, PC streaming and local services stay reachable.",Frame Shell privacy addition

@@ -334,6 +334,30 @@ pub(super) fn setup_custom_button<S: 'static>(
                         .enqueue(TaskType::Overlay(OverlayTask::ToggleDashboard));
                     Ok(EventResult::Consumed)
                 }),
+                "::TerminateFocusedApp" => Box::new(move |_common, data, app, _| {
+                    if !test_button(data) || !test_duration(&button, app) {
+                        return Ok(EventResult::Pass);
+                    }
+
+                    match crate::frame_shell::terminate_focused_app() {
+                        Some(name) => Toast::new(
+                            ToastTopic::System,
+                            Some(Translation::from_translation_key("TOAST.CLOSING_APP")),
+                            Translation::from_raw_text_string(name),
+                        )
+                        .with_timeout(3.0)
+                        .with_sound(true)
+                        .submit(app),
+                        None => Toast::new(
+                            ToastTopic::System,
+                            Some(Translation::from_translation_key("TOAST.NO_RUNNING_APP")),
+                            Translation::from_raw_text(""),
+                        )
+                        .with_timeout(3.0)
+                        .submit(app),
+                    };
+                    Ok(EventResult::Consumed)
+                }),
                 "::SetToggle" => {
                     let arg = args.next().unwrap_or_default();
                     let Ok(set_idx) = arg.parse() else {

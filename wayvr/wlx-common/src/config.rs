@@ -71,6 +71,104 @@ pub enum InputEmulationMethod {
 	None,
 }
 
+/// Video size for a recording. Heights are multiples of 16 (plus a 2 % 16:9
+/// crop) because the Qualcomm Venus H.264 encoder rejects heights that are
+/// not macroblock aligned.
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, AsRefStr, EnumString, EnumProperty, VariantArray)]
+pub enum CaptureResolution {
+	#[serde(rename = "720p")]
+	#[strum(props(Translation = "APP_SETTINGS.OPTION.RES_720P"))]
+	P720,
+
+	#[default]
+	#[serde(rename = "1080p")]
+	#[strum(props(Translation = "APP_SETTINGS.OPTION.RES_1080P"))]
+	P1080,
+
+	#[serde(rename = "1440p")]
+	#[strum(props(Translation = "APP_SETTINGS.OPTION.RES_1440P"))]
+	P1440,
+}
+
+impl CaptureResolution {
+	/// Encoded size. 720p and 1080p keep 16-pixel row alignment (720p is the
+	/// usual 1280x720 content in a 1280x736 frame), which Venus requires.
+	pub const fn size(self) -> (u32, u32) {
+		match self {
+			Self::P720 => (1280, 736),
+			Self::P1080 => (1920, 1088),
+			Self::P1440 => (2560, 1440),
+		}
+	}
+}
+
+/// Maximum recording length. Stored in the shell's general config and sent to
+/// the client with the other capture settings.
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, AsRefStr, EnumString, EnumProperty, VariantArray)]
+pub enum CaptureMaxDuration {
+	#[default]
+	#[serde(rename = "unlimited")]
+	#[strum(props(Translation = "APP_SETTINGS.OPTION.DURATION_UNLIMITED"))]
+	Unlimited,
+
+	#[serde(rename = "5m")]
+	#[strum(props(Translation = "APP_SETTINGS.OPTION.DURATION_5M"))]
+	FiveMinutes,
+
+	#[serde(rename = "15m")]
+	#[strum(props(Translation = "APP_SETTINGS.OPTION.DURATION_15M"))]
+	FifteenMinutes,
+
+	#[serde(rename = "30m")]
+	#[strum(props(Translation = "APP_SETTINGS.OPTION.DURATION_30M"))]
+	ThirtyMinutes,
+
+	#[serde(rename = "60m")]
+	#[strum(props(Translation = "APP_SETTINGS.OPTION.DURATION_60M"))]
+	SixtyMinutes,
+}
+
+impl CaptureMaxDuration {
+	/// Seconds, or 0 for unlimited.
+	pub const fn seconds(self) -> u64 {
+		match self {
+			Self::Unlimited => 0,
+			Self::FiveMinutes => 5 * 60,
+			Self::FifteenMinutes => 15 * 60,
+			Self::ThirtyMinutes => 30 * 60,
+			Self::SixtyMinutes => 60 * 60,
+		}
+	}
+}
+
+/// Recording frame rate. 30 is the default and the rate the compositor
+/// readback is throttled to; 24 and 60 are selectable for the encoder.
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, AsRefStr, EnumString, EnumProperty, VariantArray)]
+pub enum CaptureFps {
+	#[serde(rename = "24")]
+	#[strum(props(Translation = "APP_SETTINGS.OPTION.FPS_24"))]
+	Fps24,
+
+	#[default]
+	#[serde(rename = "30")]
+	#[strum(props(Translation = "APP_SETTINGS.OPTION.FPS_30"))]
+	Fps30,
+
+	#[serde(rename = "60")]
+	#[strum(props(Translation = "APP_SETTINGS.OPTION.FPS_60"))]
+	Fps60,
+}
+
+impl CaptureFps {
+	pub const fn value(self) -> u32 {
+		match self {
+			Self::Fps24 => 24,
+			Self::Fps30 => 30,
+			Self::Fps60 => 60,
+		}
+	}
+}
+
 #[derive(Default, Clone, Copy, Serialize, Deserialize, AsRefStr, EnumString, EnumProperty, VariantArray)]
 pub enum InputCaptureMethod {
 	#[strum(props(Tooltip = "APP_SETTINGS.OPTION.EVDEV_HELP"))]
@@ -314,6 +412,20 @@ pub struct GeneralConfig {
 
 	pub language: Option<locale::Language>, // auto-detected at runtime if unset
 
+	/// Screenshot / recording options. The shell forwards these to the WiVRn
+	/// client, which owns the GPU capture path and the hardware encoder.
+	#[serde(default)]
+	pub capture_resolution: CaptureResolution,
+
+	#[serde(default)]
+	pub capture_max_duration: CaptureMaxDuration,
+
+	#[serde(default)]
+	pub capture_fps: CaptureFps,
+
+	#[serde(default = "def_true")]
+	pub capture_audio: bool,
+
 	#[serde(default = "def_one")]
 	#[serde(alias = "ui_animation_speed", alias = "animation_speed" /* old name */)]
 	pub ui_animation_speed: f32,
@@ -431,6 +543,15 @@ pub struct GeneralConfig {
 
 	#[serde(default = "def_true")]
 	pub use_passthrough: bool,
+
+	// Frame Shell's camera background (the client's room view). WayVR only mirrors this setting.
+	#[serde(default = "def_true")]
+	pub camera_background: bool,
+
+	// Frame Shell's privacy mode: block internet access but keep the LAN reachable.
+	// The rule is applied system-wide by frame-shell-network-guard.
+	#[serde(default)]
+	pub block_external_network: bool,
 
 	#[serde(default = "def_max_height")]
 	pub screen_max_height: u16,
@@ -569,4 +690,29 @@ pub struct GeneralConfig {
 
 	#[serde(default)]
 	pub middle_grabs_single: bool,
+}
+
+#[cfg(test)]
+mod capture_tests {
+	use super::*;
+
+	#[test]
+	fn video_sizes_are_macroblock_aligned() {
+		// The Qualcomm Venus H.264 encoder rejects heights that are not a
+		// multiple of 16; keep the settings honest about that.
+		for resolution in CaptureResolution::VARIANTS {
+			let (width, height) = resolution.size();
+			assert_eq!(width % 2, 0, "{resolution:?}");
+			assert_eq!(height % 16, 0, "{resolution:?}");
+		}
+	}
+
+	#[test]
+	fn duration_options_map_to_seconds() {
+		assert_eq!(CaptureMaxDuration::Unlimited.seconds(), 0);
+		assert_eq!(CaptureMaxDuration::FiveMinutes.seconds(), 300);
+		assert_eq!(CaptureMaxDuration::FifteenMinutes.seconds(), 900);
+		assert_eq!(CaptureMaxDuration::ThirtyMinutes.seconds(), 1800);
+		assert_eq!(CaptureMaxDuration::SixtyMinutes.seconds(), 3600);
+	}
 }

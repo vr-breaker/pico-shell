@@ -101,6 +101,13 @@ pub(super) fn init_xr() -> Result<(xr::Instance, xr::SystemId, ExtraExts), anyho
         enabled_extensions.other.push(xr_extension);
     }
 
+    // PICO 4 controllers: the runtime rejects the PICO 4 interaction profile's
+    // bindings unless this vendor extension is enabled on the same instance.
+    let xr_extension = b"XR_BD_controller_interaction\0".to_vec();
+    if available_extensions.other.contains(&xr_extension) {
+        enabled_extensions.other.push(xr_extension);
+    }
+
     let xr_extension = b"XR_VALVE_frame_controller_interaction\0".to_vec();
     if available_extensions.other.contains(&xr_extension) {
         enabled_extensions.other.push(xr_extension);

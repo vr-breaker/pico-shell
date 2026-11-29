@@ -192,6 +192,15 @@ protected:
 	        XrColor4f clear_color,
 	        bool render_debug_draws = false);
 
+	// Draws the room view camera image as its own projection layer, to be added before any other
+	// layer so the stream and the shell's controllers are composited on top of it.
+	void render_roomview_background(
+	        XrSpace space,
+	        std::span<XrView> views,
+	        uint32_t width,
+	        uint32_t height,
+	        const roomview_background & background);
+
 	void set_color_scale_bias(XrColor4f scale, XrColor4f bias);
 	void set_depth_test(bool write, XrCompareOpFB op);
 	void set_layer_settings(XrCompositionLayerSettingsFlagsFB flags);

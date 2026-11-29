@@ -252,6 +252,133 @@ pub fn top_row_signature(app: &AppState) -> u64 {
     hasher.finish()
 }
 
+/// Terminates the application shown in VR: the focused headset app, or the
+/// focused app of the presenting PC. Overlays and the shell's own clients are
+/// left alone. Returns the app's name when something was signalled.
+pub fn terminate_focused_app() -> Option<String> {
+    terminate_native_focused_app().or_else(terminate_remote_focused_app)
+}
+
+struct FocusedApp {
+    pid: i32,
+    name: String,
+}
+
+/// The headset app `monado-ctl` reports as focused, killed with SIGTERM.
+/// `monado-ctl` reads the host pid and focus flags from the service's text
+/// output; libmonado's `get_client_pid` is 0 with the PICO port's service.
+fn terminate_native_focused_app() -> Option<String> {
+    let app = monado_ctl_focused_app().or_else(runtime_focused_app)?;
+    let pid = app.pid;
+    // SAFETY: kill(2) takes a pid and a signal number; a vanished process is ESRCH.
+    if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
+        log::warn!(
+            "Terminating {:?} (pid {pid}): {}",
+            app.name,
+            std::io::Error::last_os_error()
+        );
+        return None;
+    }
+    log::info!("Focused app {:?} (pid {pid}) gets SIGTERM", app.name);
+    Some(app.name)
+}
+
+fn monado_ctl_focused_app() -> Option<FocusedApp> {
+    let output = std::process::Command::new("/usr/bin/monado-ctl")
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    focused_from_monado_ctl(
+        &String::from_utf8_lossy(&output.stdout),
+        std::process::id() as i32,
+    )
+}
+
+fn focused_from_monado_ctl(output: &str, own: i32) -> Option<FocusedApp> {
+    let mut apps = Vec::new();
+    for line in output.lines() {
+        let line = line.trim();
+        if !line.starts_with("id:") {
+            continue;
+        }
+        let mut pid = 0;
+        let mut name = String::new();
+        let (mut active, mut display, mut focused, mut overlay) = (false, false, false, false);
+        for field in line.split('\t') {
+            let field = field.trim();
+            if field == "act: 1" {
+                active = true;
+            } else if field == "disp: 1" {
+                display = true;
+            } else if field == "foc: 1" {
+                focused = true;
+            } else if field == "ovly: 1" {
+                overlay = true;
+            }
+        }
+        // The name is the tab-separated field after "pid: <pid>"
+        if let Some((_, tail)) = line.rsplit_once("\tpid:") {
+            let mut words = tail.trim_start().splitn(2, char::is_whitespace);
+            pid = words.next().and_then(|pid| pid.parse().ok()).unwrap_or(0);
+            name = words.next().unwrap_or_default().trim().to_owned();
+        }
+        if active && !overlay && pid > 1 && pid != own {
+            apps.push((pid, name, focused, display));
+        }
+    }
+    // What the user is looking at first, then focus, then whatever is displayed
+    let index = apps
+        .iter()
+        .position(|(_, _, focused, display)| *focused && *display)
+        .or_else(|| apps.iter().position(|(_, _, focused, _)| *focused))
+        .or_else(|| apps.iter().position(|(_, _, _, display)| *display))?;
+    let (pid, name, _, _) = apps.swap_remove(index);
+    Some(FocusedApp {
+        pid,
+        name: if name.is_empty() {
+            String::from("unknown")
+        } else {
+            name
+        },
+    })
+}
+
+/// Fallback for runtimes whose libmonado reports host pids
+fn runtime_focused_app() -> Option<FocusedApp> {
+    let own = std::process::id() as i32;
+    let clients = native_runtime(|runtime| runtime.clients())?;
+    let mut apps: Vec<_> = clients
+        .into_iter()
+        .filter(|client| client.pid > 1 && client.pid != own && !client.overlay)
+        .collect();
+    let index = apps
+        .iter()
+        .position(|client| client.primary && client.visible)
+        .or_else(|| apps.iter().position(|client| client.visible))
+        .or_else(|| apps.iter().position(|client| client.primary))?;
+    let app = apps.swap_remove(index);
+    Some(FocusedApp {
+        pid: app.pid,
+        name: app.name,
+    })
+}
+
+/// The presenting PC's primary visible application, stopped through its client
+fn terminate_remote_focused_app() -> Option<String> {
+    let source = crate::frame_host::vr_source()?;
+    if !crate::frame_host::clients_known(source) {
+        return None;
+    }
+    let client = crate::frame_host::clients(source)
+        .into_iter()
+        .find(|client| client.primary && client.visible && !client.overlay)?;
+    crate::frame_shell::send_command(&format!("stop_app {}", client.id));
+    log::info!("Stopping PC app {:?} (client {})", client.name, client.id);
+    Some(client.name)
+}
+
 /// Stops a Steam game on a PC (by source number) or on the headset (None)
 pub fn stop_game(source: Option<u32>, app_id: &str, force: bool) {
     match source {
@@ -269,5 +396,37 @@ pub fn stop_game(source: Option<u32>, app_id: &str, force: bool) {
                 log::warn!("Could not stop {app_id}: {error:?}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CLIENTS: &str = "\tid: 254\tact: 1\tdisp: 1\tfoc: 1\tio: 1\tovly: 0\tz: 0\tpid: 575723\tWiVRn\n\
+        \tid: 255\tact: 1\tdisp: 1\tfoc: 1\tio: 1\tovly: 1\tz: 5\tpid: 575723\twayvr\n\
+        \tid: 256\tact: 0\tdisp: 0\tfoc: 0\tio: 1\tovly: 0\tz: 0\tpid: 575723\tlibmonado\n\
+        \tid: 260\tact: 1\tdisp: 1\tfoc: 1\tio: 1\tovly: 0\tz: 0\tpid: 580093\tBeat Saber\n";
+
+    #[test]
+    fn picks_the_focused_app_not_overlays_or_the_shell() {
+        let app = focused_from_monado_ctl(CLIENTS, 575723).expect("an app is running");
+        assert_eq!(app.pid, 580093);
+        assert_eq!(app.name, "Beat Saber");
+    }
+
+    #[test]
+    fn prefers_a_focused_app_over_one_that_is_only_displayed() {
+        let output = "\tid: 1\tact: 1\tdisp: 1\tfoc: 0\tio: 1\tovly: 0\tz: 0\tpid: 100\tdisplayed\n\
+            \tid: 2\tact: 1\tdisp: 0\tfoc: 1\tio: 1\tovly: 0\tz: 0\tpid: 101\tfocused\n";
+        let app = focused_from_monado_ctl(output, 1).expect("an app is running");
+        assert_eq!(app.pid, 101);
+    }
+
+    #[test]
+    fn nothing_to_close_when_only_overlays_or_the_shell_run() {
+        let output = "\tid: 254\tact: 1\tdisp: 1\tfoc: 1\tio: 1\tovly: 0\tz: 0\tpid: 575723\tWiVRn\n\
+            \tid: 255\tact: 1\tdisp: 1\tfoc: 1\tio: 1\tovly: 1\tz: 5\tpid: 575723\twayvr\n";
+        assert!(focused_from_monado_ctl(output, 575723).is_none());
     }
 }

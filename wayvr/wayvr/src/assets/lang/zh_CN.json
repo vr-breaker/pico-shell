@@ -133,6 +133,8 @@
 		"TITLE_SCREENCAST_FAIL": "无法启动屏幕投影源！",
 		"CANNOT_ADD_SET": "无法添加套装！",
 		"CANNOT_REMOVE_SET": "无法删除套装！",
+		"CLOSING_APP": "正在关闭应用",
+		"NO_RUNNING_APP": "没有正在运行的应用",
 		"DEFAULT_TITLE": "通知",
 		"EMPTY_SET": "套装为空！",
 		"ERROR": "错误",
@@ -152,6 +154,7 @@
 	"WATCH": {
 		"ADD_NEW_SET": "添加新套装",
 		"CLEANUP_MIRRORS": "移除当前\n不可见的镜像",
+		"CLOSE_APP": "关闭正在运行的应用",
 		"DASHBOARD": "控制面板",
 		"EDIT_MODE": "编辑模式",
 		"FIX_FLOOR": "固定地面高度",
@@ -181,5 +184,20 @@
 		"SELECT_SCREEN_CAST_FOR": "为显示器 {DISPLAY} 选择屏幕投射",
 		"CANNOT_CAPTURE_KBD_MOUSE": "无法初始化键盘/鼠标捕获！\n请检查您的用户是否在 'input' 组中。",
 		"WE_ARE_GRABBING": "WayVR 正在接管你的键盘和鼠标！\n按 Super+Z 释放。"
+	},
+	"APP_LAUNCHER": {
+		"LAUNCH": "启动",
+		"STOP": "停止",
+		"FORCE_STOP": "强制停止",
+		"UNPIN": "取消固定"
+	},
+	"CAPTURE": {
+		"SCREENSHOT_SAVED": "截图已保存",
+		"SAVED_TO_PICTURES": "已保存到 图片/FrameShell",
+		"RECORDING_STARTED": "已开始录制",
+		"RECORDING_STOPPED": "已停止录制",
+		"SAVED_TO_VIDEOS": "已保存到 视频/FrameShell",
+		"FAILED": "捕获失败",
+		"ENCODER_UNAVAILABLE": "硬件编码器不可用"
 	}
 }

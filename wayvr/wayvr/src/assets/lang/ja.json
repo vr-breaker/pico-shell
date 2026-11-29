@@ -133,6 +133,8 @@
 		"TITLE_SCREENCAST_FAIL": "スクリーンキャストソースを開始できませんでした！",
 		"CANNOT_ADD_SET": "セットを追加できません！",
 		"CANNOT_REMOVE_SET": "セットを削除できない！",
+		"CLOSING_APP": "アプリを終了しています",
+		"NO_RUNNING_APP": "実行中のアプリはありません",
 		"DEFAULT_TITLE": "通知",
 		"EMPTY_SET": "セットが空です！",
 		"ERROR": "エラー",
@@ -152,6 +154,7 @@
 	"WATCH": {
 		"ADD_NEW_SET": "新しいセットを追加",
 		"CLEANUP_MIRRORS": "表示されていない\nミラーを削除",
+		"CLOSE_APP": "実行中のアプリを閉じる",
 		"DASHBOARD": "ダッシュボード",
 		"EDIT_MODE": "編集モード",
 		"FIX_FLOOR": "床の高さを固定",
@@ -181,5 +184,20 @@
 		"SELECT_SCREEN_CAST_FOR": "ディスプレイ {DISPLAY} のスクリーンキャストを選択してください",
 		"CANNOT_CAPTURE_KBD_MOUSE": "キーボード/マウスのキャプチャを初期化できませんでした！\nユーザーが 'input' グループに所属しているか確認してください。",
 		"WE_ARE_GRABBING": "WayVR がキーボードとマウスを制御しています。\n解除するには、Super+Zを押してください。"
+	},
+	"APP_LAUNCHER": {
+		"LAUNCH": "起動",
+		"STOP": "停止",
+		"FORCE_STOP": "強制停止",
+		"UNPIN": "ピン解除"
+	},
+	"CAPTURE": {
+		"SCREENSHOT_SAVED": "スクリーンショットを保存しました",
+		"SAVED_TO_PICTURES": "Pictures/FrameShell に保存しました",
+		"RECORDING_STARTED": "録画を開始しました",
+		"RECORDING_STOPPED": "録画を停止しました",
+		"SAVED_TO_VIDEOS": "Videos/FrameShell に保存しました",
+		"FAILED": "キャプチャに失敗しました",
+		"ENCODER_UNAVAILABLE": "ハードウェアエンコーダーを利用できません"
 	}
 }

@@ -79,6 +79,17 @@ struct frustum
 };
 } // namespace
 
+// Must match the layout of the push constants in roomview.vert/frag.glsl.
+struct roomview_push_constants
+{
+	glm::vec4 tan_view[2]; // (tan_left, tan_right, tan_up, tan_down) per view
+	glm::vec4 intrinsics;  // fx / width, fy / height, cx / width, cy / height
+	glm::vec4 distortion;  // Kannala-Brandt k1..k4
+	glm::vec4 inv_size;    // 1 / width, 1 / height, unused, unused
+	glm::mat3x4 camera_from_head;
+};
+static_assert(sizeof(roomview_push_constants) == 128);
+
 // TODO move in lobby?
 vk::Format scene_renderer::find_usable_image_format(
         vk::raii::PhysicalDevice physical_device,
@@ -358,20 +369,25 @@ scene_renderer::renderpass scene_renderer::create_renderpass(const renderpass_in
 	        .finalLayout = vk::ImageLayout::eColorAttachmentOptimal,
 	});
 
-	rp.depth_attachment = {
-	        .attachment = (uint32_t)attachments.size(),
-	        .layout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
-	};
-	attachments.push_back(vk::AttachmentDescription{
-	        .format = info_.depth_format,
-	        .samples = info_.msaa_samples,
-	        .loadOp = vk::AttachmentLoadOp::eClear,
-	        .storeOp = info_.keep_depth_buffer ? vk::AttachmentStoreOp::eStore : vk::AttachmentStoreOp::eDontCare,
-	        .stencilLoadOp = vk::AttachmentLoadOp::eClear,
-	        .stencilStoreOp = vk::AttachmentStoreOp::eDontCare,
-	        .initialLayout = vk::ImageLayout::eUndefined,
-	        .finalLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
-	});
+	// A render pass without a depth buffer, for the full-screen camera background.
+	const bool has_depth = info_.depth_format != vk::Format::eUndefined;
+	if (has_depth)
+	{
+		rp.depth_attachment = {
+		        .attachment = (uint32_t)attachments.size(),
+		        .layout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
+		};
+		attachments.push_back(vk::AttachmentDescription{
+		        .format = info_.depth_format,
+		        .samples = info_.msaa_samples,
+		        .loadOp = vk::AttachmentLoadOp::eClear,
+		        .storeOp = info_.keep_depth_buffer ? vk::AttachmentStoreOp::eStore : vk::AttachmentStoreOp::eDontCare,
+		        .stencilLoadOp = vk::AttachmentLoadOp::eClear,
+		        .stencilStoreOp = vk::AttachmentStoreOp::eDontCare,
+		        .initialLayout = vk::ImageLayout::eUndefined,
+		        .finalLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
+		});
+	}
 
 	// Only used if MSAA is enabled
 	if (info_.msaa_samples != vk::SampleCountFlagBits::e1)
@@ -398,7 +414,7 @@ scene_renderer::renderpass scene_renderer::create_renderpass(const renderpass_in
 	        .pipelineBindPoint = vk::PipelineBindPoint::eGraphics,
 	        .colorAttachmentCount = 1,
 	        .pColorAttachments = &rp.color_attachment,
-	        .pDepthStencilAttachment = &rp.depth_attachment,
+	        .pDepthStencilAttachment = has_depth ? &rp.depth_attachment : nullptr,
 	};
 
 	if (info_.msaa_samples != vk::SampleCountFlagBits::e1)
@@ -469,44 +485,48 @@ scene_renderer::output_image scene_renderer::create_output_image_data(const outp
 	                });
 
 	// TODO: check requiredFlags
-	if (not info.depth)
-		out.depth_buffer = image_allocation{
-		        device,
-		        vk::ImageCreateInfo{
-		                .imageType = vk::ImageType::e2D,
-		                .format = info.renderpass.depth_format,
-		                .extent = {
-		                        .width = info.output_size.width,
-		                        .height = info.output_size.height,
-		                        .depth = 1,
-		                },
-		                .mipLevels = 1,
-		                .arrayLayers = info.renderpass.multiview_count,
-		                .samples = info.renderpass.msaa_samples,
-		                .tiling = vk::ImageTiling::eOptimal,
-		                .usage = vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eTransientAttachment,
-		        },
-		        VmaAllocationCreateInfo{
-		                .flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT,
-		                .usage = VMA_MEMORY_USAGE_AUTO,
-		                .requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-		        }};
+	const bool has_depth = info.renderpass.depth_format != vk::Format::eUndefined;
+	if (has_depth)
+	{
+		if (not info.depth)
+			out.depth_buffer = image_allocation{
+			        device,
+			        vk::ImageCreateInfo{
+			                .imageType = vk::ImageType::e2D,
+			                .format = info.renderpass.depth_format,
+			                .extent = {
+			                        .width = info.output_size.width,
+			                        .height = info.output_size.height,
+			                        .depth = 1,
+			                },
+			                .mipLevels = 1,
+			                .arrayLayers = info.renderpass.multiview_count,
+			                .samples = info.renderpass.msaa_samples,
+			                .tiling = vk::ImageTiling::eOptimal,
+			                .usage = vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eTransientAttachment,
+			        },
+			        VmaAllocationCreateInfo{
+			                .flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT,
+			                .usage = VMA_MEMORY_USAGE_AUTO,
+			                .requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+			        }};
 
-	out.depth_view = vk::raii::ImageView(
-	        device,
-	        vk::ImageViewCreateInfo{
-	                .image = info.depth ? info.depth : out.depth_buffer,
-	                .viewType = vk::ImageViewType::e2DArray,
-	                .format = info.renderpass.depth_format,
-	                .components{},
-	                .subresourceRange = {
-	                        .aspectMask = vk::ImageAspectFlagBits::eDepth,
-	                        .baseMipLevel = 0,
-	                        .levelCount = 1,
-	                        .baseArrayLayer = 0,
-	                        .layerCount = info.renderpass.multiview_count,
-	                },
-	        });
+		out.depth_view = vk::raii::ImageView(
+		        device,
+		        vk::ImageViewCreateInfo{
+		                .image = info.depth ? info.depth : out.depth_buffer,
+		                .viewType = vk::ImageViewType::e2DArray,
+		                .format = info.renderpass.depth_format,
+		                .components{},
+		                .subresourceRange = {
+		                        .aspectMask = vk::ImageAspectFlagBits::eDepth,
+		                        .baseMipLevel = 0,
+		                        .levelCount = 1,
+		                        .baseArrayLayer = 0,
+		                        .layerCount = info.renderpass.multiview_count,
+		                },
+		        });
+	}
 
 	if (info.renderpass.msaa_samples != vk::SampleCountFlagBits::e1)
 	{
@@ -572,32 +592,11 @@ scene_renderer::output_image scene_renderer::create_output_image_data(const outp
 		attachments[rp.color_attachment.attachment] = vk::ImageView{*out.image_view};
 	}
 
-	attachments[rp.depth_attachment.attachment] = vk::ImageView{*out.depth_view};
+	if (has_depth)
+		attachments[rp.depth_attachment.attachment] = vk::ImageView{*out.depth_view};
 
 	fb_info.setAttachments(attachments);
 	out.framebuffer = vk::raii::Framebuffer(device, fb_info);
-	return out;
-
-	if (info.renderpass.msaa_samples != vk::SampleCountFlagBits::e1)
-	{
-		std::array attachments{
-		        vk::ImageView{*out.multisample_view},
-		        vk::ImageView{*out.depth_view},
-		        vk::ImageView{*out.image_view},
-		};
-		fb_info.setAttachments(attachments);
-		out.framebuffer = vk::raii::Framebuffer(device, fb_info);
-	}
-	else
-	{
-		std::array attachments{
-		        vk::ImageView{*out.image_view},
-		        vk::ImageView{*out.depth_view},
-		};
-		fb_info.setAttachments(attachments);
-		out.framebuffer = vk::raii::Framebuffer(device, fb_info);
-	}
-
 	return out;
 }
 
@@ -619,8 +618,15 @@ vk::raii::DescriptorSetLayout scene_renderer::create_descriptor_set_layout(std::
 
 vk::raii::PipelineLayout scene_renderer::create_pipeline_layout(std::span<vk::DescriptorSetLayout> layouts)
 {
+	vk::PushConstantRange push_constants{
+	        .stageFlags = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment,
+	        .offset = 0,
+	        .size = sizeof(roomview_push_constants),
+	};
+
 	vk::PipelineLayoutCreateInfo pipeline_layout_info;
 	pipeline_layout_info.setSetLayouts(layouts);
+	pipeline_layout_info.setPushConstantRanges(push_constants);
 
 	return vk::raii::PipelineLayout{device, pipeline_layout_info};
 }
@@ -854,6 +860,170 @@ scene_renderer::per_frame_resources & scene_renderer::current_frame()
 //
 // 	return sorted;
 // }
+
+void scene_renderer::render_background(
+        vk::Extent2D output_size,
+        vk::Format color_format,
+        vk::Image color_buffer,
+        std::span<frame_info> frames,
+        const roomview_background & background)
+{
+	per_frame_resources & resources = current_frame();
+	vk::raii::CommandBuffer & cb = resources.cb;
+
+	renderpass_info rp_info{
+	        .color_format = color_format,
+	        .depth_format = vk::Format::eUndefined,
+	        .keep_depth_buffer = false,
+	        .msaa_samples = vk::SampleCountFlagBits::e1,
+	        .multiview_count = (uint32_t)frames.size(),
+	};
+	vk::raii::RenderPass & renderpass = get_renderpass(rp_info).renderpass;
+
+	scene_renderer::output_image & output = get_output_image_data(output_image_info{
+	        .renderpass = rp_info,
+	        .output_size = output_size,
+	        .color = color_buffer,
+	        .depth = vk::Image{},
+	});
+
+	std::array<vk::ClearValue, 1> clear_values{
+	        vk::ClearColorValue{std::array<float, 4>{0, 0, 0, 0}},
+	};
+
+	cb.beginRenderPass(vk::RenderPassBeginInfo{
+	                           .renderPass = *renderpass,
+	                           .framebuffer = *output.framebuffer,
+	                           .renderArea = {
+	                                   .offset = {0, 0},
+	                                   .extent = output_size,
+	                           },
+	                           .clearValueCount = clear_values.size(),
+	                           .pClearValues = clear_values.data(),
+	                   },
+	                   vk::SubpassContents::eInline);
+
+	pipeline_info info{
+	        .renderpass = rp_info,
+	        .vertex_shader_name = "roomview.vert",
+	        .fragment_shader_name = "roomview.frag",
+	        .vertex_layout = {},
+	        .cull_mode = vk::CullModeFlagBits::eNone,
+	        .front_face = vk::FrontFace::eClockwise,
+	        .topology = vk::PrimitiveTopology::eTriangleList,
+	        .blend_enable = false,
+	        .depth_test_enable = false,
+	        .depth_write_enable = false,
+	        .nb_texcoords = 0,
+	        .dithering = false,
+	        .alpha_cutout = false,
+	        .skinning = false,
+	};
+	cb.bindPipeline(vk::PipelineBindPoint::eGraphics, *get_pipeline(info));
+
+	cb.setViewport(0, vk::Viewport{
+	                          .x = 0,
+	                          .y = 0,
+	                          .width = (float)output_size.width,
+	                          .height = (float)output_size.height,
+	                          .minDepth = 0,
+	                          .maxDepth = 1,
+	                  });
+
+	cb.setScissor(0, vk::Rect2D{
+	                         .offset = {0, 0},
+	                         .extent = output_size,
+	                 });
+
+	roomview_push_constants push_constants{};
+	for (size_t i = 0; i < frames.size() && i < 2; i++)
+	{
+		const glm::mat4 & projection = frames[i].projection;
+		const float m00 = projection[0][0];
+		const float m11 = projection[1][1];
+		const float m20 = projection[2][0];
+		const float m21 = projection[2][1];
+		push_constants.tan_view[i] = {
+		        (m20 - 1.0f) / m00, // tan(angleLeft)
+		        (m20 + 1.0f) / m00, // tan(angleRight)
+		        (m21 - 1.0f) / m11, // tan(angleUp); m11 is negative (NDC y points down)
+		        (m21 + 1.0f) / m11, // tan(angleDown)
+		};
+	}
+	if (frames.size() == 1)
+		push_constants.tan_view[1] = push_constants.tan_view[0];
+
+	push_constants.intrinsics = {
+	        background.fx / background.image_width,
+	        background.fy / background.image_height,
+	        background.cx / background.image_width,
+	        background.cy / background.image_height,
+	};
+	push_constants.distortion = {
+	        background.k[0],
+	        background.k[1],
+	        background.k[2],
+	        background.k[3],
+	};
+	push_constants.inv_size = {
+	        1.0f / background.image_width,
+	        1.0f / background.image_height,
+	        0,
+	        0,
+	};
+	// The camera image was taken with the head at the frame's mid-exposure. Undo that head rotation
+	// before applying the camera's mounting, then apply the current view's rotation: the room then
+	// stays fixed in place between camera frames instead of stepping with the head.
+	glm::mat3 camera_from_head{
+	        glm::vec3(background.camera_from_head[0]),
+	        glm::vec3(background.camera_from_head[1]),
+	        glm::vec3(background.camera_from_head[2]),
+	};
+	glm::mat3 tracking_from_view = frames.empty() ? glm::mat3(1) : glm::transpose(glm::mat3(frames[0].view));
+	glm::mat3 capture_from_view = glm::mat3(1);
+	if (background.capture_orientation_valid)
+		capture_from_view = glm::mat3_cast(glm::conjugate(background.capture_orientation)) * tracking_from_view;
+	glm::mat3 camera_from_view = camera_from_head * capture_from_view;
+	for (int column = 0; column < 3; column++)
+		push_constants.camera_from_head[column] = glm::vec4(camera_from_view[column], 0.0f);
+
+	cb.pushConstants<roomview_push_constants>(
+	        *pipeline_layout,
+	        vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment,
+	        0,
+	        push_constants);
+
+	std::array descriptor_image_info{
+	        vk::DescriptorImageInfo{
+	                .sampler = background.sampler,
+	                .imageView = background.luma_image_view,
+	                .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+	        },
+	        vk::DescriptorImageInfo{
+	                .sampler = background.sampler,
+	                .imageView = background.chroma_image_view,
+	                .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+	        },
+	};
+	std::array descriptor_writes{
+	        vk::WriteDescriptorSet{
+	                .dstBinding = 3,
+	                .descriptorCount = 1,
+	                .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+	                .pImageInfo = &descriptor_image_info[0],
+	        },
+	        vk::WriteDescriptorSet{
+	                .dstBinding = 4,
+	                .descriptorCount = 1,
+	                .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+	                .pImageInfo = &descriptor_image_info[1],
+	        },
+	};
+	cb.pushDescriptorSetKHR(vk::PipelineBindPoint::eGraphics, *pipeline_layout, 0, descriptor_writes);
+
+	cb.draw(3, 1, 0, 0);
+	cb.endRenderPass();
+}
 
 void scene_renderer::render(
         entt::registry & scene,

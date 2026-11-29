@@ -33,11 +33,13 @@ use crate::{
 
 mod macros;
 mod tab_autostart_apps;
+mod tab_capture;
 mod tab_controls;
 mod tab_diagnostics;
 mod tab_features;
 mod tab_look_and_feel;
 mod tab_misc;
+mod tab_privacy;
 mod tab_skybox;
 mod tab_space_drag;
 mod tab_statistics;
@@ -46,10 +48,12 @@ mod tab_troubleshooting;
 #[derive(Clone)]
 pub(crate) enum TabNameEnum {
 	AutostartApps,
+	Capture,
 	Controls,
 	Features,
 	LookAndFeel,
 	Misc,
+	Privacy,
 	Skybox,
 	SpaceDrag,
 	Statistics,
@@ -61,10 +65,12 @@ impl TabNameEnum {
 	fn from_string(s: &str) -> Option<Self> {
 		match s {
 			"autostart_apps" => Some(TabNameEnum::AutostartApps),
+			"capture" => Some(TabNameEnum::Capture),
 			"controls" => Some(TabNameEnum::Controls),
 			"features" => Some(TabNameEnum::Features),
 			"look_and_feel" => Some(TabNameEnum::LookAndFeel),
 			"misc" => Some(TabNameEnum::Misc),
+			"privacy" => Some(TabNameEnum::Privacy),
 			"skybox" => Some(TabNameEnum::Skybox),
 			"space_drag" => Some(TabNameEnum::SpaceDrag),
 			"statistics" => Some(TabNameEnum::Statistics),
@@ -86,6 +92,8 @@ pub(crate) enum Task {
 	ResetPlayspaceCenter,
 	SavePlayspaceCenter,
 	SetTab(TabNameEnum),
+	/// A command line for the WiVRn client (capture screenshot, record start/stop)
+	ShellCommand(&'static str),
 	SettingUpdated(SettingType),
 	UpdateBool(SettingType, bool),
 	UpdateFloat(SettingType, f32),
@@ -175,6 +183,9 @@ impl<T> Tab<T> for TabSettings<T> {
 			match task {
 				Task::SetTab(tab) => {
 					self.set_tab(frontend, data, tab)?;
+				}
+				Task::ShellCommand(command) => {
+					self.frontend_tasks.push(FrontendTask::WivrnCommand(command.into()));
 				}
 				Task::UpdateBool(setting, n) => {
 					self.tasks.push(Task::SettingUpdated(setting));
@@ -315,10 +326,16 @@ impl<T> Tab<T> for TabSettings<T> {
 #[derive(Clone, Copy, Eq, PartialEq, AsRefStr, EnumString)]
 pub(crate) enum SettingType {
 	AllowSliding,
+	BlockExternalNetwork,
 	BlockGameInput,
 	BlockGameInputIgnoreWatch,
 	BlockPosesOnKbdInteraction,
+	CameraBackground,
+	CaptureAudio,
+	CaptureFps,
+	CaptureMaxDuration,
 	CaptureMethod,
+	CaptureResolution,
 	ClickFreezeTimeMs,
 	Clock12h,
 	DefaultCurvature,
@@ -379,6 +396,8 @@ impl SettingType {
 		match self {
 			Self::MouseAcceleration | Self::MouseSpeed => ConfigChangeKind::WvrServerConfig,
 			Self::UseSkybox | Self::UsePassthrough => ConfigChangeKind::EnvironmentBlend,
+			Self::CameraBackground => ConfigChangeKind::CameraBackground,
+			Self::BlockExternalNetwork => ConfigChangeKind::NetworkPrivacy,
 			_ => ConfigChangeKind::OverlayConfig,
 		}
 	}
@@ -386,9 +405,12 @@ impl SettingType {
 	pub fn mut_bool(self, config: &mut GeneralConfig) -> &mut bool {
 		match self {
 			Self::AllowSliding => &mut config.allow_sliding,
+			Self::BlockExternalNetwork => &mut config.block_external_network,
 			Self::BlockGameInput => &mut config.block_game_input,
 			Self::BlockGameInputIgnoreWatch => &mut config.block_game_input_ignore_watch,
 			Self::BlockPosesOnKbdInteraction => &mut config.block_poses_on_kbd_interaction,
+			Self::CameraBackground => &mut config.camera_background,
+			Self::CaptureAudio => &mut config.capture_audio,
 			Self::Clock12h => &mut config.clock_12h,
 			Self::DoubleCursorFix => &mut config.double_cursor_fix,
 			Self::EnableWatch => &mut config.enable_watch,
@@ -456,6 +478,17 @@ impl SettingType {
 			Self::CaptureMethod => {
 				config.capture_method = wlx_common::config::CaptureMethod::from_str(value).expect("Invalid enum value!")
 			}
+			Self::CaptureResolution => {
+				config.capture_resolution = wlx_common::config::CaptureResolution::from_str(value).expect("Invalid enum value!")
+			}
+			Self::CaptureMaxDuration => {
+				config.capture_max_duration =
+					wlx_common::config::CaptureMaxDuration::from_str(value).expect("Invalid enum value!")
+			}
+			Self::CaptureFps => {
+				config.capture_fps =
+					wlx_common::config::CaptureFps::from_str(value).expect("Invalid enum value!")
+			}
 			Self::DefaultPositioning => {
 				config.default_positioning =
 					wlx_common::config::DefaultPositioning::from_str(value).expect("Invalid enum value!")
@@ -487,6 +520,9 @@ impl SettingType {
 	fn get_enum_title(self, config: &mut GeneralConfig) -> Translation {
 		match self {
 			Self::CaptureMethod => Self::get_enum_title_inner(config.capture_method),
+			Self::CaptureResolution => Self::get_enum_title_inner(config.capture_resolution),
+			Self::CaptureMaxDuration => Self::get_enum_title_inner(config.capture_max_duration),
+			Self::CaptureFps => Self::get_enum_title_inner(config.capture_fps),
 			Self::DefaultPositioning => Self::get_enum_title_inner(config.default_positioning),
 			Self::InputCaptureMethod => Self::get_enum_title_inner(config.wvr_input_capture),
 			Self::InputEmulationMethod => Self::get_enum_title_inner(config.input_emulation_method),
@@ -524,10 +560,16 @@ impl SettingType {
 	fn get_translation(self) -> Result<&'static str, &'static str> {
 		match self {
 			Self::AllowSliding => Ok("APP_SETTINGS.ALLOW_SLIDING"),
+			Self::BlockExternalNetwork => Ok("APP_SETTINGS.BLOCK_EXTERNAL_NETWORK"),
 			Self::BlockGameInput => Ok("APP_SETTINGS.BLOCK_GAME_INPUT"),
 			Self::BlockGameInputIgnoreWatch => Ok("APP_SETTINGS.BLOCK_GAME_INPUT_IGNORE_WATCH"),
 			Self::BlockPosesOnKbdInteraction => Ok("APP_SETTINGS.BLOCK_POSES_ON_KBD_INTERACTION"),
+			Self::CameraBackground => Ok("APP_SETTINGS.CAMERA_BACKGROUND"),
+			Self::CaptureAudio => Ok("APP_SETTINGS.CAPTURE_AUDIO"),
+			Self::CaptureFps => Ok("APP_SETTINGS.CAPTURE_FPS"),
+			Self::CaptureMaxDuration => Ok("APP_SETTINGS.CAPTURE_MAX_DURATION"),
 			Self::CaptureMethod => Ok("APP_SETTINGS.CAPTURE_METHOD"),
+			Self::CaptureResolution => Ok("APP_SETTINGS.CAPTURE_RESOLUTION"),
 			Self::ClickFreezeTimeMs => Ok("APP_SETTINGS.CLICK_FREEZE_TIME_MS"),
 			Self::Clock12h => Ok("APP_SETTINGS.CLOCK_12H"),
 			Self::DefaultCurvature => Ok("APP_SETTINGS.DEFAULT_CURVATURE"),
@@ -587,10 +629,16 @@ impl SettingType {
 	/// `match` sorted alphabetically
 	fn get_tooltip(self) -> Option<&'static str> {
 		match self {
+			Self::BlockExternalNetwork => Some("APP_SETTINGS.BLOCK_EXTERNAL_NETWORK_HELP"),
 			Self::BlockGameInput => Some("APP_SETTINGS.BLOCK_GAME_INPUT_HELP"),
 			Self::BlockGameInputIgnoreWatch => Some("APP_SETTINGS.BLOCK_GAME_INPUT_IGNORE_WATCH_HELP"),
 			Self::BlockPosesOnKbdInteraction => Some("APP_SETTINGS.BLOCK_POSES_ON_KBD_INTERACTION_HELP"),
+			Self::CameraBackground => Some("APP_SETTINGS.CAMERA_BACKGROUND_HELP"),
+			Self::CaptureAudio => Some("APP_SETTINGS.CAPTURE_AUDIO_HELP"),
+			Self::CaptureFps => Some("APP_SETTINGS.CAPTURE_FPS_HELP"),
+			Self::CaptureMaxDuration => Some("APP_SETTINGS.CAPTURE_MAX_DURATION_HELP"),
 			Self::CaptureMethod => Some("APP_SETTINGS.CAPTURE_METHOD_HELP"),
+			Self::CaptureResolution => Some("APP_SETTINGS.CAPTURE_RESOLUTION_HELP"),
 			Self::DefaultCurvature => Some("APP_SETTINGS.OVERLAY_DEFAULTS_HELP"),
 			Self::DefaultOpacity => Some("APP_SETTINGS.OVERLAY_DEFAULTS_HELP"),
 			Self::DefaultOverlayScale => Some("APP_SETTINGS.DEFAULT_OVERLAY_SCALE_HELP"),
@@ -725,6 +773,9 @@ impl<T> TabSettings<T> {
 		};
 
 		match name {
+			TabNameEnum::Capture => {
+				self.current_tab = Some(Box::new(tab_capture::State::mount(settings_mount_params)?));
+			}
 			TabNameEnum::LookAndFeel => {
 				self.current_tab = Some(Box::new(tab_look_and_feel::State::mount(settings_mount_params)?));
 			}
@@ -742,6 +793,9 @@ impl<T> TabSettings<T> {
 			}
 			TabNameEnum::Misc => {
 				self.current_tab = Some(Box::new(tab_misc::State::mount(settings_mount_params)?));
+			}
+			TabNameEnum::Privacy => {
+				self.current_tab = Some(Box::new(tab_privacy::State::mount(settings_mount_params)?));
 			}
 			TabNameEnum::AutostartApps => {
 				self.current_tab = Some(Box::new(tab_autostart_apps::State::mount(

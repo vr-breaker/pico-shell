@@ -352,6 +352,16 @@ public:
 		return instance().vk_queue;
 	}
 
+	static vk::raii::Device & get_device()
+	{
+		return instance().vk_device;
+	}
+
+	static uint32_t get_queue_family_index()
+	{
+		return instance().vk_queue_family_index;
+	}
+
 	static std::optional<wivrn_discover::service> get_intent()
 	{
 		std::unique_lock _{instance().server_intent_mutex};

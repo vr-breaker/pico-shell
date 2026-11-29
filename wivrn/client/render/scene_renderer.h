@@ -23,6 +23,9 @@
 #include "vk/shader.h"
 #include <array>
 #include <cstdint>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/mat3x3.hpp>
+#include <glm/mat3x4.hpp>
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
@@ -82,6 +85,34 @@ struct output_image_info
 	VkImage depth;
 
 	bool operator==(const output_image_info & other) const noexcept = default;
+};
+
+// A single NV12 camera image (the PICO 4 room view) drawn as the background of a projection layer.
+// The image holds the luma plane followed by the interleaved chroma plane, one texel per pixel.
+struct roomview_background
+{
+	vk::ImageView luma_image_view = nullptr;
+	vk::ImageView chroma_image_view = nullptr;
+	vk::Sampler sampler = nullptr;
+
+	float image_width = 0;
+	float image_height = 0;
+
+	// Kannala-Brandt intrinsics of the upright camera image, in pixels.
+	float fx = 0;
+	float fy = 0;
+	float cx = 0;
+	float cy = 0;
+	float k[4]{};
+
+	// Rotation from the head (OpenXR view axes) to the camera (OpenVR camera axes), no translation.
+	glm::mat3x4 camera_from_head{1};
+
+	// The view orientation at the frame's mid-exposure, in the client's reference space. The shader
+	// turns the current view direction into the camera's frame at that exposure, so the room stays
+	// fixed while the head moves between camera frames instead of following it in steps.
+	glm::quat capture_orientation{1, 0, 0, 0};
+	bool capture_orientation_valid = false;
 };
 
 namespace std
@@ -278,6 +309,14 @@ public:
 	        std::span<frame_info> info,
 	        bool render_debug_draws = false);
 	void end_frame();
+
+	// Draw the room view camera image over the whole layer, before any scene geometry.
+	void render_background(
+	        vk::Extent2D output_size,
+	        vk::Format color_format,
+	        vk::Image color_buffer,
+	        std::span<frame_info> info,
+	        const roomview_background & background);
 
 	void debug_draw_clear();
 	// void debug_draw(std::span<glm::vec3> line, glm::vec4 color);

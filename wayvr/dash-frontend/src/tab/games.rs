@@ -4,16 +4,22 @@ use wgui::{
 	assets::AssetPathRef,
 	components::button::ComponentButton,
 	globals::WguiGlobals,
-	layout::WidgetID,
+	i18n::Translation,
+	layout::{LayoutTask, WidgetID},
 	parser::{Fetchable, ParseDocumentParams, ParserData, ParserState, TemplateParams},
 	task::Tasks,
 };
+use wlx_common::desktop_finder::DesktopEntry;
 
 use crate::{
 	frontend::{Frontend, FrontendTask},
 	tab::{Tab, TabType, wivrn::WivrnState},
-	util::steam_utils::{AppManifest, SteamUtils},
-	views::{ViewTrait, ViewUpdateParams, game_list, running_games_list},
+	util::{
+		popup_manager::PopupHolder,
+		steam_utils::{AppManifest, SteamUtils},
+		wgui_simple,
+	},
+	views::{ViewTrait, ViewUpdateParams, app_launcher, game_list, running_games_list},
 };
 
 #[derive(Clone)]
@@ -31,15 +37,19 @@ pub struct TabGames<T> {
 
 	view_game_list: Option<game_list::View>,
 	view_running_games_list: Option<running_games_list::View>,
+	view_launcher: PopupHolder<app_launcher::View>,
 	marker: PhantomData<T>,
 
 	id_hosts: WidgetID,
 	id_game_list: WidgetID,
 	id_running: WidgetID,
+	id_frameport_section: WidgetID,
+	id_frameport_list: WidgetID,
 	/// Template instances (their components) of the host bar and of the list area
 	host_cells: Vec<ParserData>,
 	list_cells: Vec<ParserData>,
 	running_cells: Vec<ParserData>,
+	frameport_cells: Vec<ParserData>,
 	running_shown: Option<String>,
 
 	/// Selected PC (cookie), None for this headset
@@ -91,9 +101,9 @@ impl<T> Tab<T> for TabGames<T> {
 		match frontend.interface.wivrn_state(data) {
 			Some((version, lobby, stream)) if force || self.wivrn_version != Some(version) => {
 				self.wivrn_version = Some(version);
-				self.refresh(frontend, &WivrnState::parse(&lobby, &stream), force)?;
+				self.refresh(frontend, &WivrnState::parse(&lobby, &stream), force, data)?;
 			}
-			None if self.shown.is_none() => self.show_local(frontend)?,
+			None if self.shown.is_none() => self.show_local(frontend, data)?,
 			_ => {}
 		}
 
@@ -113,6 +123,9 @@ impl<T> Tab<T> for TabGames<T> {
 		if let Some(view) = &mut self.view_running_games_list {
 			view.update(&mut frontend.layout, time_ms)?;
 		}
+		self
+			.view_launcher
+			.with_view_res(|view| view.update(&mut frontend.interface, data))?;
 		Ok(())
 	}
 }
@@ -126,14 +139,18 @@ impl<T> TabGames<T> {
 			id_hosts: state.get_widget_id("hosts_root")?,
 			id_game_list: state.get_widget_id("game_list_parent")?,
 			id_running: state.get_widget_id("running_games_list_parent")?,
+			id_frameport_section: state.get_widget_id("frameport_section")?,
+			id_frameport_list: state.get_widget_id("frameport_list")?,
 			state,
 			tasks: Tasks::new(),
 			view_game_list: None,
 			view_running_games_list: None,
+			view_launcher: Default::default(),
 			marker: PhantomData,
 			host_cells: Vec::new(),
 			list_cells: Vec::new(),
 			running_cells: Vec::new(),
+			frameport_cells: Vec::new(),
 			running_shown: None,
 			selected: None,
 			wivrn_version: None,
@@ -147,32 +164,132 @@ impl<T> TabGames<T> {
 		self.list_cells.clear();
 		self.running_cells.clear();
 		self.running_shown = None;
+		self.clear_frameport(frontend);
 		frontend.layout.remove_children(self.id_game_list);
 		frontend.layout.remove_children(self.id_running);
 	}
 
-	/// The local Steam library
-	fn show_local(&mut self, frontend: &mut Frontend<T>) -> anyhow::Result<()> {
+	fn clear_frameport(&mut self, frontend: &mut Frontend<T>) {
+		frontend.layout.remove_children(self.id_frameport_list);
+		self.frameport_cells.clear();
+		frontend
+			.layout
+			.tasks
+			.push(LayoutTask::SetWidgetVisible(self.id_frameport_section, false));
+	}
+
+	/// FramePort games: desktop entries made by FramePort, launched with the
+	/// same options popup as the Apps tab.
+	fn refresh_frameport(&mut self, frontend: &mut Frontend<T>, data: &mut T) -> anyhow::Result<()> {
+		self.clear_frameport(frontend);
+
+		let mut entries: Vec<DesktopEntry> = frontend
+			.interface
+			.desktop_finder(data)
+			.find_entries()
+			.into_values()
+			.filter(|entry| wlx_common::frameport::package_from_entry(entry).is_some())
+			.collect();
+		entries.sort_by(|a, b| a.app_name.cmp(&b.app_name));
+
+		if entries.is_empty() {
+			return Ok(());
+		}
+
+		frontend
+			.layout
+			.tasks
+			.push(LayoutTask::SetWidgetVisible(self.id_frameport_section, true));
+		log::info!("FramePort games in the Games tab: {}", entries.len());
+
+		for entry in entries {
+			let mut params = TemplateParams::new();
+			params.insert("tooltip", &entry.app_name);
+			params.insert(
+				"src",
+				if entry.icon_path.is_none() {
+					"@/dashboard/games.svg"
+				} else {
+					""
+				},
+			);
+			params.insert_rc(
+				"src_ext",
+				entry.icon_path.as_ref().map_or_else(|| "".into(), |path| path.clone()),
+			);
+			params.insert("name", &entry.app_name);
+
+			let globals = frontend.layout.state.globals.clone();
+			let cell = self.state.parse_template_only(
+				&doc_params(&globals),
+				"FramePortEntry",
+				&mut frontend.layout,
+				self.id_frameport_list,
+				params,
+			)?;
+			let button = cell.fetch_component_as::<ComponentButton>("button")?;
+
+			let pinned_app = frontend
+				.interface
+				.general_config(data)
+				.pinned_apps
+				.iter()
+				.find(|pinned| pinned.app_id == entry.app_id)
+				.cloned();
+			let frontend_tasks = frontend.tasks.clone();
+			let globals = frontend.layout.state.globals.clone();
+			let popup = self.view_launcher.clone();
+			button.on_click(Rc::new(move |_, _| {
+				app_launcher::mount_popup(
+					frontend_tasks.clone(),
+					globals.clone(),
+					entry.clone(),
+					popup.clone(),
+					Box::new(|| {}),
+					pinned_app.clone(),
+				);
+				Ok(())
+			}));
+			self.frameport_cells.push(cell);
+		}
+
+		Ok(())
+	}
+
+	/// The local Steam library and the FramePort games
+	fn show_local(&mut self, frontend: &mut Frontend<T>, data: &mut T) -> anyhow::Result<()> {
 		self.clear_lists(frontend);
 		self.shown = Some("local".into());
+		self.refresh_frameport(frontend, data)?;
 		let globals = frontend.layout.state.globals.clone();
-		let mut steam_utils = SteamUtils::new()?;
-		self.view_game_list = Some(game_list::View::new(game_list::Params {
-			executor: frontend.executor.clone(),
-			frontend_tasks: frontend.tasks.clone(),
-			globals: globals.clone(),
-			layout: &mut frontend.layout,
-			parent_id: self.id_game_list,
-			steam_utils: &steam_utils,
-			remote: None,
-		})?);
-		self.view_running_games_list = Some(running_games_list::View::new(running_games_list::Params {
-			globals,
-			layout: &mut frontend.layout,
-			parent_id: self.id_running,
-			steam_utils: &mut steam_utils,
-			frontend_tasks: frontend.tasks.clone(),
-		})?);
+		match SteamUtils::new() {
+			Ok(mut steam_utils) => {
+				self.view_game_list = Some(game_list::View::new(game_list::Params {
+					executor: frontend.executor.clone(),
+					frontend_tasks: frontend.tasks.clone(),
+					globals: globals.clone(),
+					layout: &mut frontend.layout,
+					parent_id: self.id_game_list,
+					steam_utils: Some(&steam_utils),
+					remote: None,
+				})?);
+				self.view_running_games_list = Some(running_games_list::View::new(running_games_list::Params {
+					globals,
+					layout: &mut frontend.layout,
+					parent_id: self.id_running,
+					steam_utils: &mut steam_utils,
+					frontend_tasks: frontend.tasks.clone(),
+				})?);
+			}
+			Err(error) => {
+				log::warn!("Steam library unavailable: {error:?}");
+				wgui_simple::create_label(
+					&mut frontend.layout,
+					self.id_game_list,
+					Translation::from_translation_key("GAMES_TAB.STEAM_NOT_FOUND"),
+				)?;
+			}
+		}
 		Ok(())
 	}
 
@@ -199,7 +316,13 @@ impl<T> TabGames<T> {
 		Ok(button)
 	}
 
-	fn refresh(&mut self, frontend: &mut Frontend<T>, wivrn: &WivrnState, force: bool) -> anyhow::Result<()> {
+	fn refresh(
+		&mut self,
+		frontend: &mut Frontend<T>,
+		wivrn: &WivrnState,
+		force: bool,
+		data: &mut T,
+	) -> anyhow::Result<()> {
 		// The host bar: this headset and every known PC
 		frontend.layout.remove_children(self.id_hosts);
 		self.host_cells.clear();
@@ -231,7 +354,7 @@ impl<T> TabGames<T> {
 			.and_then(|cookie| wivrn.hosts.iter().find(|host| host.cookie == *cookie))
 		else {
 			if force || self.shown.as_deref() != Some("local") {
-				self.show_local(frontend)?;
+				self.show_local(frontend, data)?;
 			}
 			return Ok(());
 		};
@@ -288,13 +411,19 @@ impl<T> TabGames<T> {
 		self.shown = Some(shown);
 
 		if !wivrn.connected_to(host) {
-			let (text, connect) = if wivrn.is_active(host) {
-				(format!("Connecting to {}…", host.name), false)
+			let (key, connect) = if wivrn.is_active(host) {
+				("GAMES_TAB.CONNECTING_TO", false)
 			} else if !host.visible && !host.manual {
-				(format!("{} is not on the network", host.name), false)
+				("GAMES_TAB.NOT_ON_NETWORK", false)
 			} else {
-				(format!("Not connected to {}", host.name), true)
+				("GAMES_TAB.NOT_CONNECTED_TO", true)
 			};
+			let text = frontend
+				.layout
+				.state
+				.globals
+				.i18n()
+				.translate_and_replace(key, ("{HOST}", &host.name));
 			let mut params = TemplateParams::new();
 			params.insert("text", &text);
 			params.insert("show_connect", if connect { "flex" } else { "none" });
@@ -304,14 +433,14 @@ impl<T> TabGames<T> {
 		}
 
 		let globals = frontend.layout.state.globals.clone();
-		let steam_utils = SteamUtils::new()?;
 		self.view_game_list = Some(game_list::View::new(game_list::Params {
 			executor: frontend.executor.clone(),
 			frontend_tasks: frontend.tasks.clone(),
 			globals,
 			layout: &mut frontend.layout,
 			parent_id: self.id_game_list,
-			steam_utils: &steam_utils,
+			// The PC's own Steam library is used; no local Steam installation is needed here.
+			steam_utils: None,
 			remote: Some((host.cookie.clone(), apps)),
 		})?);
 		self.refresh_running(frontend, wivrn, &host.cookie)?;

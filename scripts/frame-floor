@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+# Manual / automatic floor height for the Frame Shell (WayVR / WiVRn).
+#
+# frame-floor status              current Stage Y and the last room-mesh estimate
+# frame-floor auto                ask the room mesh for the floor and apply it
+# frame-floor up [metres]         raise the Stage floor by 1 cm (default)
+# frame-floor down [metres]       lower it
+# frame-floor set <metres>        set the Stage floor to an absolute Y
+#
+# The value is applied to Monado's STAGE reference space at once and written to
+# WayVR's saved playspace so it survives a shell restart.
+import ctypes
+import json
+import os
+import struct
+import sys
+import time
+
+SPACE_STAGE = 3
+CONFIG = os.path.expanduser("~/.config/wayvr/playspace.json5")
+
+
+class Pose(ctypes.Structure):
+    _fields_ = [
+        ("ox", ctypes.c_float), ("oy", ctypes.c_float), ("oz", ctypes.c_float), ("ow", ctypes.c_float),
+        ("px", ctypes.c_float), ("py", ctypes.c_float), ("pz", ctypes.c_float),
+    ]
+
+
+def monado():
+    lib = ctypes.CDLL("libmonado.so")
+    root = ctypes.c_void_p()
+    lib.mnd_root_create.argtypes = [ctypes.POINTER(ctypes.c_void_p)]
+    lib.mnd_root_create.restype = ctypes.c_int
+    if lib.mnd_root_create(ctypes.byref(root)) != 0 or not root.value:
+        raise SystemExit("cannot connect to Monado (is the Frame Shell running?)")
+    lib.mnd_root_get_reference_space_offset.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(Pose)]
+    lib.mnd_root_set_reference_space_offset.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(Pose)]
+    lib.mnd_root_get_reference_space_offset.restype = ctypes.c_int
+    lib.mnd_root_set_reference_space_offset.restype = ctypes.c_int
+    return lib, root
+
+
+def get_pose(lib, root):
+    pose = Pose()
+    r = lib.mnd_root_get_reference_space_offset(root, SPACE_STAGE, ctypes.byref(pose))
+    if r != 0:
+        raise SystemExit(f"cannot read the Stage space (Monado error {r})")
+    return pose
+
+
+def set_height(y):
+    lib, root = monado()
+    pose = get_pose(lib, root)
+    pose.py = float(y)
+    r = lib.mnd_root_set_reference_space_offset(root, SPACE_STAGE, ctypes.byref(pose))
+    if r != 0:
+        raise SystemExit(f"cannot set the Stage space (Monado error {r})")
+    save(pose)
+    return pose
+
+
+def save(pose):
+    """Keep WayVR's saved playspace in step: openxr_space_center translation y."""
+    try:
+        data = json.load(open(CONFIG))
+    except (OSError, ValueError):
+        return
+    center = data.get("openxr_space_center")
+    if isinstance(center, list) and len(center) == 12:
+        center[10] = round(pose.py, 6)
+        data["openxr_space_center"] = center
+        with open(CONFIG, "w") as f:
+            json.dump(data, f, separators=(",", ":"))
+            f.write("\n")
+
+
+def estimate():
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime:
+        return None
+    path = os.path.join(runtime, "monado-floor")
+    try:
+        with open(path) as f:
+            header = f.readline().split()
+        if len(header) >= 4 and header[0] == "1":
+            age = time.clock_gettime_ns(time.CLOCK_MONOTONIC) - int(header[1])
+            return float(header[2]), int(header[3]), age
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def request_estimate(seconds=4.0):
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime:
+        return None
+    path = os.path.join(runtime, "monado-floor-wanted")
+    deadline = time.clock_gettime_ns(time.CLOCK_MONOTONIC) + 3_000_000_000
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(f"{deadline}\n")
+    os.replace(tmp, path)
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        e = estimate()
+        if e and e[2] < 2_000_000_000:
+            return e
+        time.sleep(0.1)
+    return None
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "status"
+    if cmd == "status":
+        lib, root = monado()
+        pose = get_pose(lib, root)
+        e = estimate()
+        print(f"Stage Y: {pose.py:.3f} m")
+        if e:
+            print(f"room mesh: {e[0]:.3f} m, support {e[1]}, {e[2] / 1e9:.1f}s old")
+        else:
+            print("room mesh: no estimate (start frame-floor-estimate)")
+        return 0
+    if cmd == "auto":
+        e = request_estimate()
+        if not e:
+            raise SystemExit("no floor estimate from the room mesh")
+        height, support, _ = e
+        pose = set_height(height)
+        print(f"floor: {height:.3f} m from {support} mesh points; Stage Y now {pose.py:.3f} m")
+        return 0
+    if cmd in ("up", "down", "set"):
+        lib, root = monado()
+        pose = get_pose(lib, root)
+        if cmd == "set":
+            if len(argv) < 3:
+                raise SystemExit("usage: frame-floor set <metres>")
+            y = float(argv[2])
+        else:
+            delta = float(argv[2]) if len(argv) > 2 else 0.01
+            y = pose.py + (delta if cmd == "up" else -delta)
+        pose = set_height(y)
+        print(f"Stage Y: {pose.py:.3f} m")
+        return 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

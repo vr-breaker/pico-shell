@@ -114,6 +114,7 @@ SCREENCAST.FAIL,Could not initialize screen cast source.,Error message on a wind
 TOAST.TITLE_SCREENCAST_FAIL,Could not start screen cast source!,Error message on a window that normally displays screen casts.
 TOAST.CANNOT_ADD_SET,Cannot add set!,Error message telling the user the set could not be added. “Set” was previously translated as “${DEFINITIONS.SET}”
 TOAST.CANNOT_REMOVE_SET,Cannot remove set!,Error message telling the user the set could not be removed. “Set” was previously translated as “${DEFINITIONS.SET}”
+TOAST.CLOSING_APP,Closing app,Title of a pop-up shown while the focused application is being closed. The app name is the body.
 TOAST.STEAMVR_DASH_TITLE,SteamVR Dashboard Open,Title of toast shown when SteamVR dashboard is visible
 TOAST.STEAMVR_DASH_TEXT,Close SteamVR dashboard to start using WayVR.,Body of toast shown when SteamVR dashboard is visible
 TOAST.WAYVR_RUNNING_TITLE,WayVR is running!,Title of toast shown when WayVR is started but its windows are hidden by default
@@ -127,9 +128,11 @@ TOAST.LETS_ADD_OVERLAYS,Let's add some overlays from the taskbar!,"Instructions 
 TOAST.MAXIMUM_SETS_REACHED,Maximum number of sets reached.,Notification body explaining that a new set could not be added because we’re already at the limit. “Set” was previously translated as “${DEFINITIONS.SET}”
 TOAST.NO_KEYMAPS_CONFIGURED,No keyboard layouts configured,Title of notification
 TOAST.NO_KEYMAPS_CONFIGURED_HELP,Check the wayvr.org on how to set up your keyboard layouts!,Body of notification
+TOAST.NO_RUNNING_APP,No app is running,Title of a pop-up shown when there is no focused application to close.
 TOAST.NO_SET_SELECTED,No set is selected.,Notification body explaining that the operation could not be executed because the user has not selected a set. “Set” was previously translated as “${DEFINITIONS.SET}”
 TOAST.ONE_CONTROLLER_ON_FLOOR,Place one controller on the floor!,Instructions to the user for automated floor calibration.
 WATCH.ADD_NEW_SET,Add a new set,Button to add a new set. “Set” was previously translated as “${DEFINITIONS.SET}”
+WATCH.CLOSE_APP,Close the running app,Button that immediately terminates the application currently shown in VR.
 WATCH.CLEANUP_MIRRORS,"Remove mirrors that are
 not currently visible",Button to remove mirrors. “Mirror” was previously translated as “${DEFINITIONS.MIRROR}”
 WATCH.DASHBOARD,Dashboard,Button to toggle “${DEFINITIONS.DASHBOARD}”
@@ -159,3 +162,14 @@ NOTIFICATION.CANNOT_CAPTURE_KBD_MOUSE,"Could not initialize keyboard/mouse captu
 Check that your user is in the 'input' group.",A system notification which shows up in case if we can't control the computer via keyboard or mouse. Leave `input` key as-is - it's a linux group name.
 NOTIFICATION.WE_ARE_GRABBING,"WayVR has your keyboard and mouse!
 Press Super+Z to release.",A system notification which shows up in case if WayVR starts capturing physical keyboard and mouse events. The user consciously chose this option - it's just a message for him how to exit the mode later. Emphasis on user discretion
+APP_LAUNCHER.LAUNCH,Launch,Frame Shell port addition
+APP_LAUNCHER.STOP,Stop,Frame Shell port addition
+APP_LAUNCHER.FORCE_STOP,Force stop,Frame Shell port addition
+APP_LAUNCHER.UNPIN,Unpin,Frame Shell port addition
+CAPTURE.SCREENSHOT_SAVED,Screenshot saved,Frame Shell capture addition
+CAPTURE.SAVED_TO_PICTURES,Saved to Pictures/FrameShell,Frame Shell capture addition
+CAPTURE.RECORDING_STARTED,Recording started,Frame Shell capture addition
+CAPTURE.RECORDING_STOPPED,Recording stopped,Frame Shell capture addition
+CAPTURE.SAVED_TO_VIDEOS,Saved to Videos/FrameShell,Frame Shell capture addition
+CAPTURE.FAILED,Capture failed,Frame Shell capture addition
+CAPTURE.ENCODER_UNAVAILABLE,Hardware encoder unavailable,Frame Shell capture addition

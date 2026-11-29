@@ -249,6 +249,58 @@ void scene::render_world(
 	        composition_layer_depth);
 }
 
+void scene::render_roomview_background(
+        XrSpace space,
+        std::span<XrView> views,
+        uint32_t width,
+        uint32_t height,
+        const roomview_background & background)
+{
+	assert(views.size() <= layer::max_views);
+	beman::inplace_vector::inplace_vector<scene_renderer::frame_info, layer::max_views> frames;
+	beman::inplace_vector::inplace_vector<XrCompositionLayerProjectionView, layer::max_views> composition_layer_color;
+
+	xr::swapchain & color_swapchain = get_swapchain(swapchain_format, width, height, 1, views.size());
+
+	int color_image_index = color_swapchain.acquire();
+	vk::Image color_image = color_swapchain.image(color_image_index);
+	color_swapchain.wait();
+
+	for (auto && [index, view]: utils::enumerate(views))
+	{
+		frames.push_back({
+		        .projection = projection_matrix(view.fov, constants::lobby::near_plane),
+		        .view = view_matrix(view.pose),
+		});
+
+		composition_layer_color.push_back({
+		        .type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW,
+		        .pose = view.pose,
+		        .fov = view.fov,
+		        .subImage = {
+		                .swapchain = color_swapchain,
+		                .imageRect = {
+		                        .offset = {0, 0},
+		                        .extent = {(int)width, (int)height},
+		                },
+		                .imageArrayIndex = (uint32_t)index,
+		        },
+		});
+	}
+
+	renderer->render_background(
+	        vk::Extent2D{width, height},
+	        swapchain_format,
+	        color_image,
+	        frames,
+	        background);
+
+	add_projection_layer(
+	        XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT,
+	        space,
+	        composition_layer_color);
+}
+
 xr::swapchain & scene::get_swapchain(vk::Format format, int32_t width, int32_t height, int sample_count, uint32_t array_size)
 {
 	// Look for an exact match

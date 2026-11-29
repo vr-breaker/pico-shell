@@ -44,6 +44,7 @@
           <SideButton id="btn_side_home" src_builtin="@/dashboard/wayvr_dashboard_mono.svg" tooltip="HOME_SCREEN" tooltip_side="right" />
           <SideButton id="btn_side_apps" src_builtin="@/dashboard/apps.svg" tooltip="APPLICATIONS" tooltip_side="right" />
           <SideButton id="btn_side_games" src_builtin="@/dashboard/games.svg" tooltip="GAMES" tooltip_side="right" />
+          <SideButton id="btn_side_connections" src_builtin="@/dashboard/globe.svg" tooltip="CONNECTIONS" tooltip_side="right" />
           <SideButton id="btn_side_monado" src_builtin="@/dashboard/monado.svg" tooltip="MONADO_RUNTIME" tooltip_side="right" />
           <SideButton id="btn_side_wivrn" src_builtin="@/dashboard/wivrn_head_symbolic.svg" tooltip="WIVRN" tooltip_side="right" />
           <rectangle height="2" color="outline" width="~side_sprite_size" />
@@ -149,8 +150,11 @@
             <Button id="btn_playspace" color="background(transparent)" border_color="background(transparent)" tooltip_str="Floor / playspace" tooltip_side="top">
               <sprite src_builtin="@/dashboard/fix_floor.svg" width="24" height="24" margin="8" />
             </Button>
-            <Button id="btn_battery" color="background(transparent)" border_color="background(transparent)" tooltip_str="Battery / performance" tooltip_side="top">
+            <Button id="btn_battery" color="background(transparent)" border_color="background(transparent)" tooltip="BATTERY_MENU.TOOLTIP" tooltip_side="top">
               <sprite src_builtin="@/dashboard/battery.svg" width="24" height="24" margin="8" />
+            </Button>
+            <Button id="btn_ipd" color="background(transparent)" border_color="background(transparent)" tooltip="APP_SETTINGS.LENS_SEPARATION_MM" tooltip_side="top">
+              <sprite src_builtin="@/dashboard/eye.svg" width="24" height="24" margin="8" />
             </Button>
           </div>
 

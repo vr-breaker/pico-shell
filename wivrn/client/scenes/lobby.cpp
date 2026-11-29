@@ -33,6 +33,7 @@
 #include "protocol_version.h"
 #include "render/animation.h"
 #include "render/scene_components.h"
+#include "roomview.h"
 #include "stream.h"
 #include "utils/files.h"
 #include "utils/glm_cast.h"
@@ -43,7 +44,10 @@
 #include "xr/passthrough.h"
 #include "xr/space.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <glm/ext.hpp>
@@ -149,6 +153,11 @@ scenes::lobby::lobby() :
         scene_impl<lobby>(supported_color_formats, supported_depth_formats)
 {
 	spdlog::info("Using formats {} and {}", vk::to_string(swapchain_format), vk::to_string(depth_format));
+
+#ifndef __ANDROID__
+	room_view = std::make_unique<roomview>(device, queue, queue_family_index);
+	room_view->set_enabled(application::get_config().roomview_enabled);
+#endif
 
 	if (composition_layer_depth_test_supported)
 		spdlog::info("Composition layer depth test supported");
@@ -1184,32 +1193,8 @@ void scenes::lobby::on_focused()
 	// assert(std::ranges::all_of(views, [width](const XrViewConfigurationView & view) { return view.recommendedImageRectWidth == width; }));
 	// assert(std::ranges::all_of(views, [height](const XrViewConfigurationView & view) { return view.recommendedImageRectHeight == height; }));
 
-#ifndef __ANDROID__
-	// render_shell draws nothing of the lobby: skip its scene, GUI and their assets
-	if (frame_shell::enabled())
-	{
-		setup_passthrough();
-		discover.emplace();
-		session.set_performance_level(XR_PERF_SETTINGS_DOMAIN_CPU_EXT, XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT);
-		session.set_performance_level(XR_PERF_SETTINGS_DOMAIN_GPU_EXT, XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT);
-		return;
-	}
-#endif
-
-	auto & config = application::get_config();
-
-	try
-	{
-		lobby_entity = add_gltf(config.environment_model, layer_lobby).first;
-	}
-	catch (std::exception & e)
-	{
-		spdlog::warn("Cannot load environment from {}: {}, reverting to default", config.environment_model, e.what());
-		config.environment_model = application::get_default_config().environment_model;
-		lobby_entity = add_gltf(config.environment_model, layer_lobby).first;
-		config.save();
-	}
-
+	// The controller models belong to both modes: render_shell draws no lobby
+	// environment, but it still shows the controllers in the player's hands.
 	const auto & profile = application::get_hmd_traits().controller_profile;
 	input.emplace(
 	        *this,
@@ -1234,6 +1219,32 @@ void scenes::lobby::on_focused()
 		             rot.x,
 		             rot.y,
 		             rot.z);
+	}
+
+#ifndef __ANDROID__
+	// render_shell draws nothing of the lobby: skip its scene, GUI and their assets
+	if (frame_shell::enabled())
+	{
+		setup_passthrough();
+		discover.emplace();
+		session.set_performance_level(XR_PERF_SETTINGS_DOMAIN_CPU_EXT, XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT);
+		session.set_performance_level(XR_PERF_SETTINGS_DOMAIN_GPU_EXT, XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT);
+		return;
+	}
+#endif
+
+	auto & config = application::get_config();
+
+	try
+	{
+		lobby_entity = add_gltf(config.environment_model, layer_lobby).first;
+	}
+	catch (std::exception & e)
+	{
+		spdlog::warn("Cannot load environment from {}: {}, reverting to default", config.environment_model, e.what());
+		config.environment_model = application::get_default_config().environment_model;
+		lobby_entity = add_gltf(config.environment_model, layer_lobby).first;
+		config.save();
 	}
 
 #if WIVRN_CLIENT_DEBUG_MENU
@@ -1546,7 +1557,7 @@ scene::meta & scenes::lobby::get_meta_scene()
 #ifndef __ANDROID__
 static bool is_lobby_command(std::string_view command)
 {
-	for (std::string_view prefix: {"connect ", "disconnect", "present ", "pin ", "pin_cancel", "autoconnect ", "forget ", "setting ", "pin_vr ", "auto_vr"})
+	for (std::string_view prefix: {"connect ", "disconnect", "present ", "pin ", "pin_cancel", "autoconnect ", "forget ", "setting ", "pin_vr ", "auto_vr", "roomview"})
 		if (command.starts_with(prefix))
 			return true;
 	return false;
@@ -1697,19 +1708,105 @@ void scenes::lobby::render_shell(const XrFrameState & frame_state)
 
 	session.begin_frame();
 	session.enable_passthrough(system);
+
+	// Locate the views for the controller layer; the lobby's own world is otherwise unused in the shell.
+	if (float offset = application::get_config().get_height_offset(); not height_offset_space or offset != applied_height_offset)
+	{
+		applied_height_offset = offset;
+		height_offset_space = session.create_reference_space(XR_REFERENCE_SPACE_TYPE_STAGE, {{0, 0, 0, 1}, {0, -offset, 0}});
+	}
+	XrSpace world_space = height_offset_space;
+	auto [view_flags, views] = session.locate_views(viewconfig, frame_state.predictedDisplayTime, world_space);
+	const bool views_valid = views.size() == 2 and
+	                         (view_flags & XR_VIEW_STATE_POSITION_VALID_BIT) and
+	                         (view_flags & XR_VIEW_STATE_ORIENTATION_VALID_BIT);
+
 	render_start(true, frame_state.predictedDisplayTime);
+
+	// The camera goes below every other layer normally. Quick passthrough instead draws it
+	// above the stream, leaving the controllers and the shell's WayVR panels on top.
+#ifndef __ANDROID__
+	if (room_view)
+	{
+		if (views_valid)
+		{
+			const auto & q = views[0].pose.orientation;
+			room_view->record_view_pose(frame_state.predictedDisplayTime, glm::quat(q.w, q.x, q.y, q.z));
+		}
+		room_view->update();
+	}
+	auto draw_roomview = [&](const roomview_background & background) {
+		// The camera image is only 1164x874, so drawing the background at
+		// the full per-eye resolution is fill-rate bound for no visible
+		// gain. WIVRN_ROOMVIEW_SCALE is a percentage of the per-eye
+		// resolution (default 50%), which still matches the camera while
+		// leaving enough of the 11 ms frame budget to hold 90 Hz.
+		static const uint32_t background_percent = [] {
+			const char * value = getenv("WIVRN_ROOMVIEW_SCALE");
+			int percent = value ? atoi(value) : 50;
+			if (percent < 10)
+				percent = 10;
+			if (percent > 100)
+				percent = 100;
+			return (uint32_t)percent;
+		}();
+		const uint32_t background_width = std::max(1u, width * background_percent / 100);
+		const uint32_t background_height = std::max(1u, height * background_percent / 100);
+		render_roomview_background(world_space, views, background_width, background_height, background);
+	};
+	// While another application is Monado's primary application this session is kept visible
+	// only so the controller models stay on screen. Do not draw the stream, camera background
+	// or standby streams then; the transparent controllers are the whole layer.
+	const bool session_focused = application::is_focused();
+	const bool camera_background =
+	        session_focused and application::get_config().roomview_enabled and not quick_passthrough;
+	if (views_valid and room_view and camera_background)
+	{
+		if (auto background = room_view->background())
+			draw_roomview(*background);
+	}
+#endif
+
 	if (next_scene)
 	{
 		next_scene->set_background_active(true);
-		next_scene->render_into(frame_state, this);
+		if (session_focused)
+			next_scene->render_into(frame_state, this);
 	}
 	for (auto & pc: standby)
 	{
 		const auto activity = frame_shell::activity(pc.scene->shell_source_id());
 		pc.scene->set_background_active(false);
 		pc.scene->set_video_active(activity.composition_supported && activity.overlay_visible);
-		if (activity.composition_supported && activity.overlay_visible)
+		if (session_focused && activity.composition_supported && activity.overlay_visible)
 			pc.scene->render_into(frame_state, this);
+	}
+#ifndef __ANDROID__
+	if (views_valid and room_view and quick_passthrough and session_focused)
+	{
+		if (auto background = room_view->background())
+			draw_roomview(*background);
+	}
+#endif
+	if (views_valid and input)
+	{
+		input->apply(world, world_space, frame_state.predictedDisplayTime, false, false, false, false, {});
+		renderer::animate(world, frame_state.predictedDisplayPeriod * 1.0e-9);
+		// While another app is primary this session only contributes the controller models.
+		// Render them at a third of the per-eye resolution: the layer covers the whole view
+		// with alpha, so the full 2592x2592 layers would cost more than the app underneath.
+		// The client's own rays are left out too; WayVR draws the laser pointer.
+		const uint32_t controller_width = session_focused ? width : std::max(256u, width / 3);
+		const uint32_t controller_height = session_focused ? height : std::max(256u, height / 3);
+		const uint32_t controller_mask = session_focused ? (layer_controllers | layer_rays) : layer_controllers;
+		render_world(XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT,
+		             world_space,
+		             views,
+		             controller_width,
+		             controller_height,
+		             false,
+		             controller_mask,
+		             {0, 0, 0, 0});
 	}
 	if (std::ranges::any_of(layers, [](const auto & entry) {
 		    const auto * projection = std::get_if<XrCompositionLayerProjection>(&entry.composition_layer);
@@ -1758,7 +1855,49 @@ void scenes::lobby::handle_shell_command(const std::string & command)
 		return command.substr(start, command.find(' ', start) - start);
 	};
 
-	if (command.starts_with("connect "))
+	if (command.starts_with("roomview"))
+	{
+		const std::string value = argument(0);
+#ifndef __ANDROID__
+		// "roomview quick [on|off]": the camera above the app until the home button is double
+		// clicked again. Deliberately not saved: it lasts for one look around.
+		if (value == "quick")
+		{
+			const std::string action = argument(1);
+			if (action == "on" or action == "1" or action == "true")
+				quick_passthrough = true;
+			else if (action == "off" or action == "0" or action == "false")
+				quick_passthrough = false;
+			else
+				quick_passthrough = not quick_passthrough;
+			spdlog::info("Quick passthrough: {}", quick_passthrough ? "on" : "off");
+			if (room_view)
+				room_view->set_enabled(config.roomview_enabled or quick_passthrough);
+			return;
+		}
+#endif
+		bool enabled = config.roomview_enabled;
+		if (value == "on" or value == "1" or value == "true")
+			enabled = true;
+		else if (value == "off" or value == "0" or value == "false")
+			enabled = false;
+		else if (value == "toggle")
+			enabled = not enabled;
+		else
+			return;
+		if (config.roomview_enabled != enabled)
+		{
+			config.roomview_enabled = enabled;
+			config.save();
+		}
+#ifndef __ANDROID__
+		if (room_view)
+			room_view->set_enabled(enabled or quick_passthrough);
+#else
+		(void)enabled;
+#endif
+	}
+	else if (command.starts_with("connect "))
 	{
 		auto cookie = argument(0);
 		auto server = config.servers.find(cookie);

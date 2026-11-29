@@ -49,6 +49,7 @@ pub(super) struct PhysicalInput {
     path: xr::Path,
     path_string: String,
     action: PhysicalInputAction,
+    last_pressed: bool,
 }
 
 enum PhysicalInputAction {
@@ -72,6 +73,13 @@ impl PhysicalInput {
             PhysicalInputAction::Float { action, current } => {
                 let state = action.state(session, xr::Path::NULL)?;
                 *current = state.is_active.then_some(state.current_state);
+            }
+        }
+        if let PhysicalInputAction::Bool { current, .. } = &self.action {
+            let pressed = current.unwrap_or(false);
+            if pressed != self.last_pressed {
+                log::debug!("Input {} = {}", self.path_string, pressed);
+                self.last_pressed = pressed;
             }
         }
         Ok(())
@@ -268,6 +276,7 @@ pub(super) struct OpenXrHandSource {
     space_rotate: CustomClickAction,
     space_reset: CustomClickAction,
     recenter: CustomClickAction,
+    capture: CustomClickAction,
     modifier_right: CustomClickAction,
     modifier_middle: CustomClickAction,
     move_mouse: CustomClickAction,
@@ -771,6 +780,7 @@ impl OpenXrPointer {
         pointer.now.space_reset = self.source.space_reset.state(physical_inputs);
 
         pointer.now.recenter = self.source.recenter.state(physical_inputs);
+        pointer.now.capture = self.source.capture.state(physical_inputs);
 
         // A button bound to both click and space_drag (e.g. the Frame's bumpers) decides when pressed:
         // it clicks while pointing at an overlay and drags the playspace otherwise
@@ -828,6 +838,7 @@ impl OpenXrHandSource {
             space_rotate: CustomClickAction::default(),
             space_reset: CustomClickAction::default(),
             recenter: CustomClickAction::default(),
+            capture: CustomClickAction::default(),
             modifier_right: CustomClickAction::default(),
             modifier_middle: CustomClickAction::default(),
             move_mouse: CustomClickAction::default(),
@@ -863,7 +874,7 @@ fn for_each_path(spec: Option<&OneOrMany<String>>, mut f: impl FnMut(&str)) {
     }
 }
 
-fn button_actions(profile: &OpenXrInputProfile) -> [Option<&OpenXrInputAction>; 15] {
+fn button_actions(profile: &OpenXrInputProfile) -> [Option<&OpenXrInputAction>; 16] {
     [
         profile.click.as_ref(),
         profile.click_right.as_ref(),
@@ -877,6 +888,7 @@ fn button_actions(profile: &OpenXrInputProfile) -> [Option<&OpenXrInputAction>; 
         profile.space_rotate.as_ref(),
         profile.space_reset.as_ref(),
         profile.recenter.as_ref(),
+        profile.capture.as_ref(),
         profile.click_modifier_right.as_ref(),
         profile.click_modifier_middle.as_ref(),
         profile.move_mouse.as_ref(),
@@ -991,6 +1003,7 @@ fn create_physical_inputs(
             path,
             path_string: instance.path_to_string(path)?,
             action,
+            last_pressed: false,
         });
     }
 
@@ -1198,6 +1211,13 @@ fn suggest_bindings(
             hands,
             physical_input_map,
             |hand| &mut hand.recenter,
+        );
+        add_button_bindings(
+            profile.capture.as_ref(),
+            profile_index,
+            hands,
+            physical_input_map,
+            |hand| &mut hand.capture,
         );
         add_button_bindings(
             profile.click_modifier_right.as_ref(),

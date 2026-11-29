@@ -18,6 +18,7 @@
  */
 
 #include "application.h"
+#include "capture.h"
 #include "xr/frame_foveated_projection.h"
 
 #include "openxr/openxr.h"
@@ -40,6 +41,7 @@
 #include <boost/locale.hpp>
 #include <boost/url/parse.hpp>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <ctype.h>
 #include <exception>
@@ -1743,6 +1745,8 @@ void application::setup_jni()
 
 void application::cleanup()
 {
+	capture::shutdown();
+
 	// Remove all scenes before destroying the allocator
 	scene_stack.clear();
 
@@ -1806,11 +1810,34 @@ void application::loop()
 
 			XrFrameState framestate = xr_session.wait_frame();
 
+			capture::poll();
+
 			auto t1 = std::chrono::steady_clock::now();
 
 			scene->render(framestate);
+			capture::tick();
 
 			last_scene_cpu_time = std::chrono::steady_clock::now() - t1;
+
+			// Opt-in frame rate logging for performance work: WIVRN_FPS_LOG=1.
+			if (const char * fps_log = getenv("WIVRN_FPS_LOG"); fps_log and *fps_log != '\0' and *fps_log != '0')
+			{
+				static auto fps_t0 = std::chrono::steady_clock::now();
+				static int fps_frames = 0;
+				static std::chrono::nanoseconds fps_cpu{};
+				fps_frames++;
+				fps_cpu += last_scene_cpu_time;
+				auto fps_now = std::chrono::steady_clock::now();
+				if (fps_now - fps_t0 >= std::chrono::seconds(2))
+				{
+					double secs = std::chrono::duration<double>(fps_now - fps_t0).count();
+					double cpu_ms = std::chrono::duration<double, std::milli>(fps_cpu).count() / fps_frames;
+					spdlog::info("FPS: {:.1f} ({} frames in {:.2f}s), render cpu {:.2f} ms/frame", fps_frames / secs, fps_frames, secs, cpu_ms);
+					fps_t0 = fps_now;
+					fps_frames = 0;
+					fps_cpu = std::chrono::nanoseconds{};
+				}
+			}
 		}
 		else
 		{

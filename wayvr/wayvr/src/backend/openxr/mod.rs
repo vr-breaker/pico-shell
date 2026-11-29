@@ -115,6 +115,16 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
 
     app.late_init();
 
+    // The client persists the camera background too, but it may have restarted since WayVR saved
+    // the setting: bring it back in sync before the dashboard is used.
+    if crate::frame_shell::EMBEDDED.load(std::sync::atomic::Ordering::Relaxed) {
+        crate::frame_shell::send_command(if app.session.config.camera_background {
+            "roomview on"
+        } else {
+            "roomview off"
+        });
+    }
+
     let mut playspace_mover = playspace::PlayspaceMover::new();
 
     let mut blocker = blocker::InputBlocker::new()
@@ -178,6 +188,9 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
     let mut last_frame_time = Instant::now();
     let mut retired_swapchains = SwapchainRetirementQueue::default();
     let mut frame_in_flight: Option<GpuSubmission> = None;
+    // The watch's real transform and alpha while quick passthrough keeps it tiny. One layer must
+    // stay for Monado, so the hidden watch doubles as an invisible filler.
+    let mut quick_watch_saved: Option<(Affine3A, f32)> = None;
 
     // declared last so rust drops this before all long-lived XR objects
     let _gpu_idle_before_xr_drop = OpenXrGpuIdleGuard(app.gfx.clone());
@@ -343,6 +356,11 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
         input_source.update(&xr_state, &mut app)?;
         app.input_state.post_update(&app.session);
 
+        // Handle the capture chord before the regular pointer handling, so its
+        // trigger press never becomes a click and the PICO button's dashboard/
+        // recenter handling can be suppressed while the chord is held.
+        crate::frame_shell::capture::update(&mut app);
+
         if app
             .input_state
             .pointers
@@ -384,6 +402,9 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
         }
         app.floor_from_raw = playspace_mover.floor_from_raw();
 
+        // Read after the playspace update so a double click hides its windows on this same frame.
+        let quick_passthrough = crate::frame_shell::quick_passthrough();
+
         for o in overlays.values_mut() {
             o.after_input(&mut app)?;
         }
@@ -405,9 +426,19 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
             * 0.5;
         app.input_state.eye_center = app.input_state.hmd.inverse().transform_point3a(eye_mid);
         crate::eye_calibration::tick();
-        if (app.input_state.ipd - ipd).abs() > 0.5 {
-            log::info!("IPD changed: {} -> {}", app.input_state.ipd, ipd);
+        // The motor moves the lenses gradually: follow every tenth of a millimetre
+        // so the IPD controls and statistics stay live, but announce only
+        // half-millimetre steps.
+        if (app.input_state.ipd - ipd).abs() > 0.05 {
             app.input_state.ipd = ipd;
+        }
+        if (app.input_state.ipd - app.input_state.ipd_notified).abs() > 0.5 {
+            log::info!(
+                "IPD changed: {} -> {}",
+                app.input_state.ipd_notified,
+                app.input_state.ipd
+            );
+            app.input_state.ipd_notified = app.input_state.ipd;
             Toast::new(
                 ToastTopic::IpdChange,
                 Some(Translation::from_raw_text("IPD")),
@@ -429,14 +460,16 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
                 input_source.haptics(&xr_state, idx, haptics);
             }
         }
-        for (idx, line) in current_lines.iter().enumerate() {
-            lines.draw_between(
-                pointer_lines[idx],
-                line.a,
-                line.b,
-                line.mode as usize + 1,
-                app.input_state.hmd,
-            );
+        if !quick_passthrough {
+            for (idx, line) in current_lines.iter().enumerate() {
+                lines.draw_between(
+                    pointer_lines[idx],
+                    line.a,
+                    line.b,
+                    line.mode as usize + 1,
+                    app.input_state.hmd,
+                );
+            }
         }
 
         app.hid_provider.inner.commit();
@@ -447,6 +480,16 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
         }
         let watch_state = watch.config.active_state.as_mut().unwrap();
         let watch_transform = watch_state.transform;
+        if quick_passthrough {
+            // Nothing from the shell may cover the camera. Keep only a tiny invisible watch layer
+            // so Monado always has a layer to composite; restore the watch when the mode ends.
+            quick_watch_saved.get_or_insert((watch_state.transform, watch_state.alpha));
+            watch_state.transform = Affine3A::from_scale(Vec3::splat(0.001));
+            watch_state.alpha = 0.02;
+        } else if let Some((transform, alpha)) = quick_watch_saved.take() {
+            watch_state.transform = transform;
+            watch_state.alpha = alpha;
+        }
         if watch_state.alpha < 0.05 || !app.session.config.enable_watch {
             //FIXME: Temporary workaround for Monado bug
             watch_state.transform = Affine3A::from_scale(Vec3 {
@@ -466,12 +509,25 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
         // Begin rendering
         let mut futures = GpuFutures::default();
 
-        if !main_session_visible && let Some(skybox) = skybox.as_mut() {
+        if !main_session_visible
+            && !quick_passthrough
+            && let Some(skybox) = skybox.as_mut()
+        {
             skybox.render(&xr_state, &app, &mut futures)?;
         }
 
         for o in overlays.values_mut() {
             o.data.cur_visible = false;
+            // The overlay session is composited above the client's session, so anything left here
+            // would cover the client's quick passthrough camera. Hide the whole shell for the
+            // duration; the tiny watch layer kept above is invisible but keeps Monado happy.
+            if quick_passthrough && &*o.config.name != WATCH_NAME {
+                log::trace!("{}: hidden for quick passthrough", o.config.name);
+                if let Some(swapchain) = o.data.swapchain.as_mut() {
+                    swapchain.ensure_image_released()?;
+                }
+                continue;
+            }
             if o.config
                 .active_state
                 .as_ref()
@@ -520,7 +576,10 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
 
         // Layer composition
         let mut layers = vec![];
-        if !main_session_visible && let Some(skybox) = skybox.as_mut() {
+        if !main_session_visible
+            && !quick_passthrough
+            && let Some(skybox) = skybox.as_mut()
+        {
             for (idx, layer) in skybox.present(&xr_state, &app)?.into_iter().enumerate() {
                 layers.push(((idx as f32).mul_add(-50.0, 200.0), layer));
             }

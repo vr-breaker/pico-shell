@@ -133,6 +133,8 @@
 		"TITLE_SCREENCAST_FAIL": "Nie udało się uruchomić źródła przesyłania obrazu!",
 		"CANNOT_ADD_SET": "Nie można dodać zestawu!",
 		"CANNOT_REMOVE_SET": "Nie można usunąć zestawu!",
+		"CLOSING_APP": "Zamykanie aplikacji",
+		"NO_RUNNING_APP": "Brak uruchomionej aplikacji",
 		"DEFAULT_TITLE": "Powiadomienie",
 		"EMPTY_SET": "Pusty zestaw!",
 		"ERROR": "Błąd",
@@ -152,6 +154,7 @@
 	"WATCH": {
 		"ADD_NEW_SET": "Dodaj nowy zestaw",
 		"CLEANUP_MIRRORS": "Usuń niewidoczne\nlustra",
+		"CLOSE_APP": "Zamknij uruchomioną aplikację",
 		"DASHBOARD": "Panel sterowania",
 		"EDIT_MODE": "Tryb edycji",
 		"FIX_FLOOR": "Dostosuj poziom podłogi",
@@ -181,5 +184,20 @@
 		"SELECT_SCREEN_CAST_FOR": "Wybierz przesyłanie ekranu dla wyświetlacza {DISPLAY}",
 		"CANNOT_CAPTURE_KBD_MOUSE": "Nie można zainicjować przechwytywania klawiatury/myszy!\nSprawdź, czy Twój użytkownik należy do grupy 'input'.",
 		"WE_ARE_GRABBING": "WayVR przejął kontrolę nad klawiaturą i myszą!\nNaciśnij Super+Z, aby zwolnić."
+	},
+	"APP_LAUNCHER": {
+		"LAUNCH": "Uruchom",
+		"STOP": "Zatrzymaj",
+		"FORCE_STOP": "Wymuś zatrzymanie",
+		"UNPIN": "Odepnij"
+	},
+	"CAPTURE": {
+		"SCREENSHOT_SAVED": "Zapisano zrzut ekranu",
+		"SAVED_TO_PICTURES": "Zapisano w Obrazy/FrameShell",
+		"RECORDING_STARTED": "Rozpoczęto nagrywanie",
+		"RECORDING_STOPPED": "Zatrzymano nagrywanie",
+		"SAVED_TO_VIDEOS": "Zapisano w Wideo/FrameShell",
+		"FAILED": "Przechwytywanie nie powiodło się",
+		"ENCODER_UNAVAILABLE": "Enkoder sprzętowy niedostępny"
 	}
 }

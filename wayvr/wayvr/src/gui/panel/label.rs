@@ -1,4 +1,8 @@
-use std::rc::Rc;
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use chrono::DateTime;
 use chrono::Local;
@@ -85,6 +89,32 @@ pub(super) fn setup_custom_label<S: 'static>(
             };
             Box::new(move |common, data, app, _| {
                 battery_on_tick(&state, common, data, app);
+                Ok(EventResult::Pass)
+            })
+        }
+        "battery_headset" => {
+            let state = HeadsetBatteryLabelState {
+                cached: RefCell::new(None),
+                low_color: parse_color(attribs, "_low_color", &layout.state.globals, BAT_LOW),
+                normal_color: parse_color(
+                    attribs,
+                    "_normal_color",
+                    &layout.state.globals,
+                    BAT_NORMAL,
+                ),
+                charging_color: parse_color(
+                    attribs,
+                    "_charging_color",
+                    &layout.state.globals,
+                    BAT_CHARGING,
+                ),
+                low_threshold: attribs
+                    .get_value("_low_threshold")
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(BAT_LOW_THRESHOLD),
+            };
+            Box::new(move |common, data, _, _| {
+                headset_battery_on_tick(&state, common, data);
                 Ok(EventResult::Pass)
             })
         }
@@ -237,6 +267,77 @@ fn battery_on_tick(
         return;
     }
     label.set_text(common, Translation::default());
+}
+
+#[derive(Clone, Copy)]
+struct HeadsetBattery {
+    percent: u32,
+    seconds: Option<u32>,
+    charging: bool,
+}
+
+struct HeadsetBatteryLabelState {
+    cached: RefCell<Option<(Instant, Option<HeadsetBattery>)>>,
+    low_color: WguiColor,
+    normal_color: WguiColor,
+    charging_color: WguiColor,
+    low_threshold: u32,
+}
+
+fn headset_battery_on_tick(
+    state: &HeadsetBatteryLabelState,
+    common: &mut event::CallbackDataCommon,
+    data: &mut event::CallbackData,
+) {
+    let mut cached = state.cached.borrow_mut();
+    if cached
+        .as_ref()
+        .is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(1))
+    {
+        *cached = Some((Instant::now(), headset_battery()));
+    }
+    let battery = cached.as_ref().and_then(|(_, battery)| *battery);
+    let label = data.obj.get_as_mut::<WidgetLabel>().unwrap();
+
+    let Some(battery) = battery else {
+        label.set_text(common, Translation::from_raw_text("--"));
+        return;
+    };
+
+    let text = battery.seconds.map_or_else(
+        || format!("{}%", battery.percent),
+        |seconds| format!("{}% · {}", battery.percent, format_runtime(seconds)),
+    );
+    let color = if battery.charging {
+        state.charging_color
+    } else if battery.percent < state.low_threshold {
+        state.low_color
+    } else {
+        state.normal_color
+    };
+    label.set_color(common, color, false);
+    label.set_text(common, Translation::from_raw_text(&text));
+}
+
+fn headset_battery() -> Option<HeadsetBattery> {
+    let battery = wlx_common::frame_power::battery()?;
+    Some(HeadsetBattery {
+        percent: battery.percent.round().clamp(0., 100.) as u32,
+        seconds: wlx_common::frame_power::runtime_seconds(&battery),
+        charging: battery.external_power,
+    })
+}
+
+fn format_runtime(seconds: u32) -> String {
+    let hours = seconds / 3600;
+    let minutes = seconds / 60 % 60;
+    if hours > 0 {
+        format!("{hours}H {minutes:02}M")
+    } else if minutes > 0 {
+        format!("{minutes}M")
+    } else {
+        String::from("<1M")
+    }
 }
 
 struct ClockLabelState {

@@ -1,4 +1,6 @@
 pub mod input;
+pub mod ipd;
+pub mod network;
 pub mod playspace_common;
 
 #[cfg(feature = "openvr")]

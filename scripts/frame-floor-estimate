@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+# Frame Shell floor estimate producer: reads PICO OS's room mesh from pico4-slam's
+# shared memory and writes the floor level the way WayVR's floor_estimate.rs expects.
+#
+# $XDG_RUNTIME_DIR/monado-floor-wanted  (CLOCK_MONOTONIC ns deadline, written by WayVR)
+# $XDG_RUNTIME_DIR/monado-floor         1 <timestamp_ns> <height_m> <support>
+#                                       <x> <y> <z> <supported>     (up to 256 points)
+#
+# Runs as the shell user, in the video group (the feed is root:video 0660).
+import math
+import mmap
+import os
+import statistics
+import struct
+import sys
+import time
+
+FEED = "/dev/shm/pico4-slam"
+MAGIC = 0x37444546344f4350
+ROOM_STATE = 48
+ROOM_YAW = 56
+ROOM_T = 64
+POSES_WRITTEN = 32
+POSE0 = 327872
+POSE_SIZE = 136
+MESH_WANTED = 10715744
+MESHES_WRITTEN = 10715752
+MESH0 = 10715760
+MESH_SIZE = 583720
+
+
+def now_ns():
+    return time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+
+
+def wanted(path):
+    try:
+        return int(open(path).read().strip() or "0") > now_ns()
+    except (OSError, ValueError):
+        return False
+
+
+def main():
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime:
+        print("XDG_RUNTIME_DIR is not set", file=sys.stderr)
+        return 1
+    wanted_path = os.path.join(runtime, "monado-floor-wanted")
+    out_path = os.path.join(runtime, "monado-floor")
+    try:
+        f = open(FEED, "r+b", buffering=0)
+    except OSError as e:
+        print(f"cannot open {FEED}: {e}", file=sys.stderr)
+        return 1
+    m = mmap.mmap(f.fileno(), 0)
+    if struct.unpack_from("<Q", m, 0)[0] != MAGIC:
+        print(f"{FEED}: bad magic", file=sys.stderr)
+        return 1
+    print("floor estimate producer: pico4-slam feed ready", flush=True)
+    last_mesh = 0
+    last_request = 0.0
+    last_write = 0.0
+    cached = None
+    while True:
+        try:
+            if not wanted(wanted_path):
+                time.sleep(0.2)
+                continue
+            # Keep pico4-slamd feeding its depth pipeline while the shell wants a floor.
+            if time.monotonic() - last_request >= 0.5:
+                struct.pack_into("<Q", m, MESH_WANTED, now_ns())
+                m.flush()
+                last_request = time.monotonic()
+            n = struct.unpack_from("<Q", m, MESHES_WRITTEN)[0]
+            if n != last_mesh and n != 0:
+                last_mesh = n
+                slot = (n - 1) % 2
+                off = MESH0 + slot * MESH_SIZE
+                _, count, _ = struct.unpack_from("<qII", m, off)
+                if count >= 100:
+                    room_state = struct.unpack_from("<I", m, ROOM_STATE)[0]
+                    yaw = struct.unpack_from("<d", m, ROOM_YAW)[0]
+                    rt = struct.unpack_from("<3d", m, ROOM_T)
+                    c, s = math.cos(yaw), math.sin(yaw)
+                    # Head's horizontal position, only to reject far walls/furniture.
+                    hx = hz = None
+                    floor_height = None
+                    poses = struct.unpack_from("<Q", m, POSES_WRITTEN)[0]
+                    if poses:
+                        p = POSE0 + ((poses - 1) % 4096) * POSE_SIZE
+                        _, py, pz = struct.unpack_from("<3d", m, p + 8)
+                        hx = -(c * py - s * pz + rt[1])
+                        hz = s * py + c * pz + rt[2]
+                        status = struct.unpack_from("<I", m, p + 124)[0]
+                        fh = struct.unpack_from("<d", m, p + 128)[0]
+                        if status != 0 and math.isfinite(fh):
+                            floor_height = -fh + (rt[0] if room_state == 1 else 0.0)
+                    ys, xs, zs = [], [], []
+                    base = off + 16
+                    for i in range(count):
+                        x0, y0, z0 = struct.unpack_from("<3f", m, base + 12 * i)
+                        ty = -x0
+                        tz = z0
+                        if room_state == 1:
+                            up = y0 + rt[0]
+                            left = c * ty - s * tz + rt[1]
+                            back = s * ty + c * tz + rt[2]
+                            x, z = -left, back
+                        else:
+                            up, x, z = y0, -ty, tz
+                        if hx is not None and (x - hx) ** 2 + (z - hz) ** 2 > 9.0:
+                            continue
+                        if abs(x) > 8.0 or abs(z) > 8.0:
+                            continue
+                        ys.append(up)
+                        xs.append(x)
+                        zs.append(z)
+                    if len(ys) >= 300:
+                        bins = {}
+                        for y in ys:
+                            b = int(math.floor(y * 20.0 + 0.5)) / 20.0
+                            bins[b] = bins.get(b, 0) + 1
+                        floor_bin = max(bins, key=lambda b: bins[b])
+                        inliers = [y for y in ys if abs(y - floor_bin) <= 0.04]
+                        if len(inliers) >= 100:
+                            height = statistics.median(inliers)
+                            support = len(inliers)
+                            points = []
+                            step = max(1, len(ys) // 256)
+                            for i in range(0, len(ys), step):
+                                if abs(ys[i] - height) <= 0.06 and len(points) < 256:
+                                    points.append((xs[i], ys[i], zs[i]))
+                            cached = (height, support, points)
+                            print(f"floor estimate: {height:.3f} m (support {support}, {count} vertices)",
+                                  flush=True)
+            if cached is not None and time.monotonic() - last_write >= 0.4:
+                height, support, points = cached
+                tmp = out_path + ".tmp"
+                with open(tmp, "w") as out:
+                    out.write(f"1 {now_ns()} {height:.6f} {support}\n")
+                    for x, y, z in points:
+                        out.write(f"{x:.4f} {y:.4f} {z:.4f} 1\n")
+                os.replace(tmp, out_path)
+                last_write = time.monotonic()
+            time.sleep(0.2)
+        except Exception as e:  # keep the service alive across a SLAM restart
+            print(f"floor estimate: {e!r}", file=sys.stderr, flush=True)
+        time.sleep(0.2)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

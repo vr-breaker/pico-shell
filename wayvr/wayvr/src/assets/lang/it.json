@@ -133,6 +133,8 @@
 		"TITLE_SCREENCAST_FAIL": "Impossibile avviare la sorgente di mirroring!",
 		"CANNOT_ADD_SET": "Impossibile aggiungere il set!",
 		"CANNOT_REMOVE_SET": "Impossibile rimuovere il set!",
+		"CLOSING_APP": "Chiusura app",
+		"NO_RUNNING_APP": "Nessuna app in esecuzione",
 		"DEFAULT_TITLE": "Notifica",
 		"EMPTY_SET": "Set vuoto!",
 		"ERROR": "Errore",
@@ -152,6 +154,7 @@
 	"WATCH": {
 		"ADD_NEW_SET": "Aggiungi un nuovo set",
 		"CLEANUP_MIRRORS": "Rimuovi gli specchi \nnon attualmente visibili",
+		"CLOSE_APP": "Chiudi l'app in esecuzione",
 		"DASHBOARD": "Dashboard",
 		"EDIT_MODE": "Modalità modifica",
 		"FIX_FLOOR": "Fissa livello pavimento",
@@ -181,5 +184,20 @@
 		"SELECT_SCREEN_CAST_FOR": "Seleziona la trasmissione schermo per il display {DISPLAY}",
 		"CANNOT_CAPTURE_KBD_MOUSE": "Impossibile inizializzare la cattura di tastiera/mouse!\nControlla che il tuo utente sia nel gruppo 'input'.",
 		"WE_ARE_GRABBING": "WayVR sta controllando tastiera e mouse!\nPremi Super+Z per rilasciare il controllo."
+	},
+	"APP_LAUNCHER": {
+		"LAUNCH": "Avvia",
+		"STOP": "Ferma",
+		"FORCE_STOP": "Termina forzatamente",
+		"UNPIN": "Rimuovi"
+	},
+	"CAPTURE": {
+		"SCREENSHOT_SAVED": "Schermata salvata",
+		"SAVED_TO_PICTURES": "Salvato in Immagini/FrameShell",
+		"RECORDING_STARTED": "Registrazione avviata",
+		"RECORDING_STOPPED": "Registrazione fermata",
+		"SAVED_TO_VIDEOS": "Salvato in Video/FrameShell",
+		"FAILED": "Acquisizione non riuscita",
+		"ENCODER_UNAVAILABLE": "Codificatore hardware non disponibile"
 	}
 }

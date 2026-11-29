@@ -1,0 +1,13 @@
+[Unit]
+Description=Frame Shell room-mesh floor estimate producer
+PartOf=frame-shell.service
+After=frame-shell.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /data/frame-shell/bin/frame-floor-estimate
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=frame-shell.service

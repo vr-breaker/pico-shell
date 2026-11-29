@@ -3,7 +3,12 @@ use wayvr_ipc::{
 	packet_server::{WvrProcess, WvrProcessHandle, WvrWindow, WvrWindowHandle},
 };
 
-use crate::{config::GeneralConfig, desktop_finder::DesktopFinder, DesktopBackend, XrBackend};
+use crate::{
+	DesktopBackend, XrBackend,
+	config::GeneralConfig,
+	connections::{ConnectionsCommand, ConnectionsState},
+	desktop_finder::DesktopFinder,
+};
 
 #[derive(Clone)]
 pub struct MonadoClient {
@@ -77,6 +82,10 @@ pub struct HmdStats {
 	pub session_time_ms: u64,
 	pub ipd: f32,
 }
+
+/// The PICO 4's motorized lens range, in millimetres: `pico4-lens` refuses more.
+pub const IPD_MIN_MM: f32 = 62.0;
+pub const IPD_MAX_MM: f32 = 72.0;
 
 /// Something the frame shell wants the dashboard to show
 #[derive(Clone, Copy)]
@@ -152,8 +161,17 @@ pub trait DashInterface<T> {
 	fn process_terminate(&mut self, data: &mut T, handle: WvrProcessHandle) -> anyhow::Result<()>;
 	fn monado_client_list(&mut self, data: &mut T, filtered: bool) -> anyhow::Result<Vec<MonadoClient>>;
 	fn monado_client_focus(&mut self, data: &mut T, client_id: i64) -> anyhow::Result<()>;
+	/// Terminate the process behind a Monado client, with SIGTERM, or SIGKILL when `kill` is set.
+	fn monado_client_terminate(&mut self, data: &mut T, client_id: i64, kill: bool) -> anyhow::Result<()>;
 	fn monado_brightness_get(&mut self, data: &mut T) -> Option<f32>;
 	fn monado_brightness_set(&mut self, data: &mut T, brightness: f32) -> Option<()>;
+	/// Move the headset's lenses to this interpupillary distance, in millimetres.
+	/// Asynchronous: `hmd_stats().ipd` reports the position once the motor stops.
+	fn ipd_set(&mut self, data: &mut T, mm: f32) -> anyhow::Result<()>;
+	/// The cached Wi-Fi and Bluetooth state (refreshed in the background).
+	fn connections_state(&mut self, data: &mut T) -> ConnectionsState;
+	/// Post a Wi-Fi or Bluetooth command to the background worker.
+	fn connections_command(&mut self, data: &mut T, command: ConnectionsCommand) -> anyhow::Result<()>;
 	fn monado_metrics_set_enabled(&mut self, data: &mut T, enabled: bool) -> bool;
 	fn monado_metrics_dump_session_frames(&mut self, data: &mut T) -> Vec<MonadoDumpSessionFrame>;
 	fn playspace_task(&mut self, data: &mut T, task: DashPlayspaceTask) -> anyhow::Result<()>;
@@ -175,6 +193,10 @@ pub enum ConfigChangeKind {
 	EnvironmentBlend,
 	WguiColorPaletteChange,
 	WvrServerConfig,
+	/// The Frame Shell camera background changed: tell the client to start or stop the room view
+	CameraBackground,
+	/// Frame Shell's external-network block changed: apply or remove the system-wide firewall rule
+	NetworkPrivacy,
 	/// Marks the config for saving but doesn't notify any components
 	#[default]
 	Other,

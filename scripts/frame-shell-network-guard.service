@@ -1,0 +1,16 @@
+[Unit]
+Description=Frame Shell external network privacy guard
+Documentation=file:///data/frame-shell/PORT-NOTES.md
+After=local-fs.target
+Wants=local-fs.target network-pre.target
+Before=network-pre.target
+RequiresMountsFor=/data/frame-shell
+
+[Service]
+Type=simple
+ExecStart=/data/frame-shell/bin/frame-shell-network-guard run
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

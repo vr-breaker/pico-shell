@@ -35,6 +35,13 @@ pub enum BlockMode {
     All,
 }
 
+impl BlockMode {
+    /// Whether this mode blocks any game input.
+    pub const fn blocks_anything(self) -> bool {
+        !matches!(self, BlockMode::None)
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct HoverResult {
     pub haptics: Option<Haptics>,
@@ -81,6 +88,8 @@ pub struct InputState {
     /// Midpoint between the eyes, in head space
     pub eye_center: Vec3A,
     pub ipd: f32,
+    /// The IPD the last change notification announced.
+    pub ipd_notified: f32,
     pub eye_gaze: Option<Affine3A>,
     pub pointers: [Pointer; 2],
     pub devices: Vec<TrackedDevice>,
@@ -99,6 +108,7 @@ impl InputState {
             hmd: Affine3A::IDENTITY,
             eye_center: Vec3A::ZERO,
             ipd: 0.0,
+            ipd_notified: 0.0,
             eye_gaze: None,
             pointers: [Pointer::new(0), Pointer::new(1)],
             devices: Vec::new(),
@@ -493,6 +503,7 @@ pub struct PointerState {
     pub space_rotate: bool,
     pub space_reset: bool,
     pub recenter: bool,
+    pub capture: bool,
     pub click_modifier_right: bool,
     pub click_modifier_middle: bool,
     pub move_mouse: bool,

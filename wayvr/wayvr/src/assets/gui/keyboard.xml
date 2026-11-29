@@ -119,9 +119,9 @@
   <blueprint name="menu_pinned_app">
     <context_menu>
       <cell translation="APP_LAUNCHER.LAUNCH" _press="::WvrPinnedLaunch ${idx}" />
-      <cell skip="${running_skip}" text="Stop" _press="::FrameShellStop ${source} ${app_id}" _press2="::ContextMenuClose" />
-      <cell skip="${running_skip}" text="Force stop" _press="::FrameShellStop ${source} ${app_id} force" _press2="::ContextMenuClose" />
-      <cell text="Unpin" _press="::WvrPinnedRemove ${idx}" _press2="::ContextMenuClose" />
+      <cell skip="${running_skip}" translation="APP_LAUNCHER.STOP" _press="::FrameShellStop ${source} ${app_id}" _press2="::ContextMenuClose" />
+      <cell skip="${running_skip}" translation="APP_LAUNCHER.FORCE_STOP" _press="::FrameShellStop ${source} ${app_id} force" _press2="::ContextMenuClose" />
+      <cell translation="APP_LAUNCHER.UNPIN" _press="::WvrPinnedRemove ${idx}" _press2="::ContextMenuClose" />
     </context_menu>
   </blueprint>
 

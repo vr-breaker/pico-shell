@@ -44,10 +44,12 @@ use wlx_common::{
 };
 
 mod abi;
+pub(crate) mod capture;
 mod desktops;
 mod floor;
 mod keys;
 mod pcs;
+pub(crate) mod privacy;
 mod top_row;
 pub use abi::*;
 pub use desktops::*;
@@ -97,6 +99,9 @@ pub fn runtime_clients(
 }
 
 pub static EMBEDDED: AtomicBool = AtomicBool::new(false);
+/// Quick passthrough: the client draws the room view above the stream, and the overlay session
+/// hides the app windows so they cannot cover it. The home button double click flips this.
+static QUICK_PASSTHROUGH: AtomicBool = AtomicBool::new(false);
 /// The WiVRn client's callbacks, from `run`
 static HOST: Mutex<Option<Host>> = Mutex::new(None);
 static CONNECTED: AtomicBool = AtomicBool::new(false);
@@ -121,6 +126,18 @@ static PAIRING_REQUEST: AtomicBool = AtomicBool::new(false);
 static SHOW_DASHBOARD: AtomicBool = AtomicBool::new(false);
 /// An application to start on a PC once connected to it: (host, app id, name)
 static PENDING_LAUNCH: Mutex<VecDeque<(String, String, String)>> = Mutex::new(VecDeque::new());
+
+/// Whether quick passthrough is currently on: the client draws the camera above the stream
+/// and the overlay session hides the app windows that would otherwise cover it.
+pub fn quick_passthrough() -> bool {
+    QUICK_PASSTHROUGH.load(Ordering::Relaxed)
+}
+
+/// Flips quick passthrough and returns its new value. The client is told to toggle its own
+/// copy at the same time, so both sides stay in step.
+pub fn toggle_quick_passthrough() -> bool {
+    !QUICK_PASSTHROUGH.fetch_xor(true, Ordering::Relaxed)
+}
 /// Power key: milliseconds since `START` when pressed (0 = up), and whether the hold was handled
 static POWER_KEY_DOWN_MS: AtomicU64 = AtomicU64::new(0);
 static POWER_KEY_HELD: AtomicBool = AtomicBool::new(false);
@@ -340,4 +357,3 @@ pub fn watch_metrics(
             .map(|monado| &monado.watch_metrics)
     }
 }
-
