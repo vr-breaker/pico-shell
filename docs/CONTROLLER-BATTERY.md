@@ -98,10 +98,33 @@ Backups: `libwayvr.so.pre-batterybar`, `frame-shell-client.pre-batterybar`.
 The asset is new; removing it and reverting the source commits removes the
 feature.
 
+## Why the controllers first showed no charge
+
+The controllers were paired and sending packets all along (the station logged
+`Battery level 5` / `2`), but `pico4_controller.c` installed
+`get_battery_status` without setting `base.supported.battery_status`. libmonado
+checks that flag before forwarding the request
+
+    if (!shared_device->supported.battery_status) return MND_ERROR_OPERATION_FAILED;
+
+so every battery look-up through libmonado failed and WayVR's `devices` stayed
+empty. The driver now sets
+
+    c->base.supported.battery_status = true;
+
+(`pico4-monado` `pkgrel=20`), and `mnd_root_get_device_battery_status` returns
+`present=true, charge=0.4` for the left and `1.0` for the right controller.
+No pairing support was missing: the PICO 4 controllers pair over the station
+radio exactly as before.
+
 ## Verified
 
-- Dashboard menu, real (controllers asleep): `Controllers` heading, battery
-  icons, `Left: –`, `Right: –`.
+- With the flag fix: `Controller battery: left 40%, right 100%` in the shell
+  log; `mnd_root_get_device_battery_status` reports `present=true` and those
+  charges for both controllers. The dashboard menu and the 3D strips receive
+  these values.
+- Dashboard menu before the driver fix: `Controllers` heading, battery icons,
+  `Left: –`, `Right: –` (the unknown state).
 - Dashboard menu, temporary fake levels 80 % and 35 % (charging): green
   `Left: 80 %` with a green icon and blue `Right: 35 % (charging)` with a blue
   icon; the screenshot is in `~/Pictures/FrameShell`.
