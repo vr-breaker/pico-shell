@@ -17,13 +17,15 @@ use wgui::{
 	task::Tasks,
 	theme::WguiTheme,
 	widget::{label::WidgetLabel, rectangle::WidgetRectangle, sprite::WidgetSprite},
-	windowing::window::{WguiWindow, WguiWindowParams, WguiWindowParamsExtra, WguiWindowPlacement},
+	windowing::{
+		window::{WguiWindow, WguiWindowParams, WguiWindowParamsExtra, WguiWindowPlacement},
+	},
 };
 use wlx_common::{
 	async_executor::AsyncExecutor,
+	frame_power,
 	audio,
 	dash_interface::{AudioControl, BoxDashInterface, ConfigChangeKind, DashPlayspaceTask, ShellRequest},
-	frame_power,
 	locale::WayVRLangProvider,
 	palette::load_palette,
 	timestep::{self, Timestep},
@@ -32,8 +34,8 @@ use wlx_common::{
 use crate::{
 	assets,
 	tab::{
-		Tab, TabType, apps::TabApps, connections::TabConnections, donate::TabDonate, games::TabGames, home::TabHome,
-		monado::TabMonado, settings::TabSettings, welcome::TabWelcome, wivrn::TabWivrn,
+		Tab, TabType, apps::TabApps, connections::TabConnections, donate::TabDonate, games::TabGames,
+		home::TabHome, monado::TabMonado, settings::TabSettings, welcome::TabWelcome, wivrn::TabWivrn,
 	},
 	util::{
 		popup_manager::{MountPopupOnceParams, PopupHolder, PopupManager, PopupManagerParams},
@@ -93,8 +95,6 @@ pub struct Frontend<T> {
 	ipd_updated: Option<std::time::Instant>,
 	/// The slider's target, which the actual IPD follows once the motor stops.
 	ipd_target: f32,
-	/// When the controller-on-floor countdown ends; None when not counting.
-	floor_fix_at: Option<std::time::Instant>,
 }
 
 pub struct FrontendUpdateParams<'a, T> {
@@ -157,7 +157,6 @@ pub enum FrontendTask {
 	SetPerformanceMode(frame_power::PerformanceMode),
 	DetectFloor,
 	DebugFloor(bool),
-	StartControllerFloor,
 	PowerAction(&'static str),
 	BackendTask(wlx_common::dash_interface::DashBackendTask),
 }
@@ -252,7 +251,6 @@ impl<T: 'static> Frontend<T> {
 			menu_ipd: None,
 			ipd_updated: None,
 			ipd_target: 63.5,
-			floor_fix_at: None,
 			executor: params.executor,
 			sounds_to_play: Vec::new(),
 			popup_dialog_box: Default::default(),
@@ -468,9 +466,6 @@ impl<T: 'static> Frontend<T> {
 			FrontendTask::ShowPlayspaceMenu => self.action_show_playspace_menu(params.data)?,
 			FrontendTask::DetectFloor => self.interface.floor_detect(params.data),
 			FrontendTask::DebugFloor(visible) => self.interface.floor_debug_set(params.data, visible),
-			FrontendTask::StartControllerFloor => {
-				self.floor_fix_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(5));
-			}
 			FrontendTask::PowerAction(action) => {
 				self.window_power.close();
 				self.interface.power_action(params.data, action);
@@ -586,12 +581,8 @@ impl<T: 'static> Frontend<T> {
 		self.side_buttons.push((TabType::Games, btn));
 
 		// "Connections" side button
-		let btn = self
-			.state
-			.fetch_component_as::<ComponentButton>("btn_side_connections")?;
-		self
-			.tasks
-			.handle_button(&btn, FrontendTask::SetTab(TabType::Connections));
+		let btn = self.state.fetch_component_as::<ComponentButton>("btn_side_connections")?;
+		self.tasks.handle_button(&btn, FrontendTask::SetTab(TabType::Connections));
 		self.side_buttons.push((TabType::Connections, btn));
 
 		// "Monado side button"
@@ -779,18 +770,14 @@ impl<T: 'static> Frontend<T> {
 		)?;
 		self.tasks.handle_button(
 			&state.fetch_component_as::<ComponentButton>("detect_floor")?,
-			FrontendTask::StartControllerFloor,
+			FrontendTask::DetectFloor,
 		);
-		for (id, arg) in [("floor_down", "down"), ("floor_up", "up")] {
+		for (id, arg) in [("floor_down", "down"), ("floor_up", "up"), ("floor_auto", "auto")] {
 			self.tasks.handle_button(
 				&state.fetch_component_as::<ComponentButton>(id)?,
 				FrontendTask::RunCommand("/data/frame-shell/bin/frame-floor".into(), vec![arg.into()]),
 			);
 		}
-		self.tasks.handle_button(
-			&state.fetch_component_as::<ComponentButton>("floor_auto")?,
-			FrontendTask::StartControllerFloor,
-		);
 		let tasks = self.tasks.clone();
 		state
 			.fetch_component_as::<ComponentCheckbox>("debug_floor")?
@@ -838,11 +825,7 @@ impl<T: 'static> Frontend<T> {
 		let battery_text = match &battery {
 			None => "Battery state unavailable".to_owned(),
 			Some(battery) => {
-				let status = if battery.external_power {
-					"charging"
-				} else {
-					"on battery"
-				};
+				let status = if battery.external_power { "charging" } else { "on battery" };
 				let mut text = if battery.full {
 					"Full".to_owned()
 				} else {
@@ -885,12 +868,15 @@ impl<T: 'static> Frontend<T> {
 		};
 		// The charger feeds the system and charges the battery. The PICO 4
 		// exposes the charger input directly; the Steam Frame derives it.
-		let charger = power.as_ref().and_then(|power| power.charger).or_else(|| {
-			power
-				.as_ref()
-				.zip(charge)
-				.and_then(|(power, charge)| power.system.map(|system| system + charge))
-		});
+		let charger = power
+			.as_ref()
+			.and_then(|power| power.charger)
+			.or_else(|| {
+				power
+					.as_ref()
+					.zip(charge)
+					.and_then(|(power, charge)| power.system.map(|system| system + charge))
+			});
 		let charger_row = match &battery {
 			Some(battery) if !battery.external_power => "not connected".to_owned(),
 			_ => watts(charger),
@@ -976,11 +962,9 @@ impl<T: 'static> Frontend<T> {
 	fn action_set_ipd(&mut self, data: &mut T, mm: f32) {
 		self.ipd_target = mm;
 		if let Err(e) = self.interface.ipd_set(data, mm) {
-			self
-				.tasks
-				.push(FrontendTask::PushToast(Translation::from_raw_text_string(format!(
-					"IPD: {e}"
-				))));
+			self.tasks.push(FrontendTask::PushToast(Translation::from_raw_text_string(format!(
+				"IPD: {e}"
+			))));
 		}
 	}
 
@@ -1038,20 +1022,6 @@ impl<T: 'static> Frontend<T> {
 		let Ok(label) = state.fetch_widget(&self.layout.state, "status") else {
 			return Ok(());
 		};
-		if let Some(at) = self.floor_fix_at {
-			let remaining = at.saturating_duration_since(std::time::Instant::now());
-			if remaining.is_zero() {
-				self.floor_fix_at = None;
-				self.interface.playspace_task(data, DashPlayspaceTask::FixFloor)?;
-			} else {
-				let text = format!("Place one controller on the floor: {} s", remaining.as_secs() + 1);
-				label
-					.widget
-					.cast::<WidgetLabel>()?
-					.set_text(&mut self.layout.common(), Translation::from_raw_text(&text));
-				return Ok(());
-			}
-		}
 		let status = self.interface.floor_status(data);
 		let text = match status.remaining_seconds {
 			Some(seconds) => format!("Collecting floor samples: {seconds} s remaining"),
@@ -1102,3 +1072,4 @@ impl<T: 'static> Frontend<T> {
 		};
 	}
 }
+

@@ -1,32 +1,71 @@
 #!/usr/bin/env python3
-# Frame Shell floor estimate producer: reads PICO OS's room mesh from pico4-slam's
-# shared memory and writes the floor level the way WayVR's floor_estimate.rs expects.
+# Frame Shell floor estimate producer: uses PICO OS's own floor detection from the
+# pico4-slam shared memory and publishes the floor WayVR's floor_estimate.rs expects.
+#
+# PICO OS's tracker reports, in every tracked pose, its ground detection:
+#   floor_status 0 none, 1 detected (or 1.3 m below the head if it found no plane),
+#                2/3 the height a saved room map carries
+#   floor_height the floor's distance below the tracker world's origin along x (up)
+# The floor in the tracker's OpenXR world is -floor_height; a relocalised room adds
+# room_t[0] (its up shift). Monado's PICO 4 driver places its tracking origin 1.6 m
+# above the floor, so the floor in Monado's STAGE/offset frame is:
+#
+#   height = 1.6 - floor_height + (room_t[0] if relocalised)         [m]
+#
+# That is exactly the STAGE offset which makes STAGE y = 0 the physical floor.
+#
+# A calibration request is signalled by $XDG_RUNTIME_DIR/monado-floor-detect. The
+# producer then bumps the feed's floor_requests, which makes pico4-slamd start the
+# tracker's ground detection again, just as PICO OS's room setup does. Until the new
+# detection arrives the old estimate is withdrawn, so a calibration never applies a
+# stale floor.
 #
 # $XDG_RUNTIME_DIR/monado-floor-wanted  (CLOCK_MONOTONIC ns deadline, written by WayVR)
 # $XDG_RUNTIME_DIR/monado-floor         1 <timestamp_ns> <height_m> <support>
-#                                       <x> <y> <z> <supported>     (up to 256 points)
+#                                       <x> <y> <z> <near_floor>  (up to 1024 points)
+#
+# The points are PICO OS's see-through depth mesh in Monado's tracking frame
+# (OpenXR axes, tracking origin applied); WayVR draws them as the calibration cloud.
 #
 # Runs as the shell user, in the video group (the feed is root:video 0660).
 import math
 import mmap
 import os
-import statistics
 import struct
 import sys
 import time
 
 FEED = "/dev/shm/pico4-slam"
 MAGIC = 0x37444546344f4350
+
+GENERATION = 12
 ROOM_STATE = 48
+ROOM_GENERATION = 52
 ROOM_YAW = 56
 ROOM_T = 64
+
 POSES_WRITTEN = 32
 POSE0 = 327872
 POSE_SIZE = 136
+POSE_POS = 8
+POSE_STATUS = 124
+POSE_FLOOR = 128
+
 MESH_WANTED = 10715744
 MESHES_WRITTEN = 10715752
 MESH0 = 10715760
 MESH_SIZE = 583720
+
+FLOOR_REQUESTS = 11883200
+
+# Monado's PICO 4 tracking origin (u_builders.c) sits this high above the floor.
+TRACKING_ORIGIN_Y = 1.6
+# Numbers of mesh points sent to WayVR (one vec4 uniform each; 1024 = 16 KiB).
+MAX_POINTS = 1024
+FLOOR_BAND = 0.08
+CLOUD_RADIUS = 3.0
+# How long to wait for a fresh ground detection after asking for one.
+DETECT_FALLBACK_S = 1.5
 
 
 def now_ns():
@@ -40,12 +79,187 @@ def wanted(path):
         return False
 
 
+def detect_id(path):
+    try:
+        return int(open(path).read().strip() or "0")
+    except (OSError, ValueError):
+        return 0
+
+
+def sample(values, count):
+    if len(values) <= count:
+        return values
+    if count <= 0:
+        return []
+    step = len(values) / count
+    return [values[int(i * step)] for i in range(count)]
+
+
+def read_room(m):
+    generation = struct.unpack_from("<I", m, GENERATION)[0]
+    state = struct.unpack_from("<I", m, ROOM_STATE)[0]
+    room_generation = struct.unpack_from("<I", m, ROOM_GENERATION)[0]
+    yaw = struct.unpack_from("<d", m, ROOM_YAW)[0]
+    rt = struct.unpack_from("<3d", m, ROOM_T)
+    relocalised = state == 1 and room_generation == generation
+    return relocalised, yaw, rt
+
+
+def read_pose(m):
+    """The newest tracked pose, or None. Returns (ts_ns, status, floor_height, relocalised, yaw, rt)."""
+    n = struct.unpack_from("<Q", m, POSES_WRITTEN)[0]
+    if n == 0:
+        return None
+    p = POSE0 + ((n - 1) % 4096) * POSE_SIZE
+    ts = struct.unpack_from("<q", m, p)[0]
+    status = struct.unpack_from("<I", m, p + POSE_STATUS)[0]
+    floor_height = struct.unpack_from("<d", m, p + POSE_FLOOR)[0]
+    relocalised, yaw, rt = read_room(m)
+    return ts, status, floor_height, relocalised, yaw, rt
+
+
+def pose_floor(pose):
+    """PICO OS's floor and whether it is a real detection or its 1.3 m fallback.
+
+    Returns (height, trusted). The tracker reports status 1 with floor_height = 1.3
+    when its ground detection found no plane; PICO OS uses that as a default, but it
+    must not silently become the calibrated floor. A saved room's floor (status 2/3)
+    is trusted.
+    """
+    _, status, floor_height, relocalised, _, rt = pose
+    if status not in (1, 2, 3) or not math.isfinite(floor_height):
+        return None
+    height = TRACKING_ORIGIN_Y - floor_height + (rt[0] if relocalised else 0.0)
+    fallback = status == 1 and abs(floor_height - 1.3) <= 0.02
+    return height, status in (2, 3) or not fallback
+
+
+def cloud_points(m, floor, pose):
+    """PICO OS's depth mesh in Monado's tracking frame (OpenXR axes, +1.6 m origin)."""
+    n = struct.unpack_from("<Q", m, MESHES_WRITTEN)[0]
+    if n == 0:
+        return []
+    off = MESH0 + ((n - 1) % 2) * MESH_SIZE
+    _, count, _ = struct.unpack_from("<qII", m, off)
+    if count < 100:
+        return []
+    relocalised, yaw, rt = read_room(m)
+    c, s = math.cos(yaw), math.sin(yaw)
+
+    # The head's horizontal position, so far walls and furniture do not fill the cloud.
+    hx = hz = None
+    ts, _, _, _, _, _ = pose
+    poses = struct.unpack_from("<Q", m, POSES_WRITTEN)[0]
+    if poses:
+        p = POSE0 + ((poses - 1) % 4096) * POSE_SIZE
+        _, py, pz = struct.unpack_from("<3d", m, p + POSE_POS)
+        if relocalised:
+            ty, tz = py, pz
+            left = c * ty - s * tz + rt[1]
+            back = s * ty + c * tz + rt[2]
+            hx, hz = -left, back
+        else:
+            hx, hz = py, pz
+
+    points = []
+    base = off + 16
+    for i in range(count):
+        x0, y0, z0 = struct.unpack_from("<3f", m, base + 12 * i)
+        if relocalised:
+            # pico4_slam_depth_mesh: the mesh is already in OpenXR axes; apply the
+            # room's turn and shift, then Monado's tracking origin.
+            ty, tz = -x0, z0
+            up = y0 + rt[0] + TRACKING_ORIGIN_Y
+            left = c * ty - s * tz + rt[1]
+            back = s * ty + c * tz + rt[2]
+            x, z = -left, back
+        else:
+            up, x, z = y0 + TRACKING_ORIGIN_Y, x0, z0
+        if abs(x) > 8.0 or abs(z) > 8.0:
+            continue
+        if hx is not None and (x - hx) ** 2 + (z - hz) ** 2 > CLOUD_RADIUS * CLOUD_RADIUS:
+            continue
+        points.append((x, up, z))
+    if not points:
+        return []
+
+    if floor is not None:
+        near = [p for p in points if abs(p[1] - floor) <= FLOOR_BAND]
+        rest = [p for p in points if abs(p[1] - floor) > FLOOR_BAND]
+    else:
+        near, rest = [], points
+    # Keep the floor dense (that is the reference PICO OS gives during calibration) and
+    # fill the remaining slots with the rest of the room.
+    chosen = sample(near, MAX_POINTS // 2)
+    chosen += sample(rest, MAX_POINTS - len(chosen))
+    if not chosen:
+        chosen = sample(points, MAX_POINTS)
+    return chosen
+
+
+def histogram_floor(m, prior=None):
+    """Fallback when the tracker has not detected a floor yet: the densest horizontal band.
+
+    With @p prior (PICO OS's 1.3 m fallback height), only bands within 0.6 m of it are
+    considered, so a table or the ceiling cannot win.
+    """
+    n = struct.unpack_from("<Q", m, MESHES_WRITTEN)[0]
+    if n == 0:
+        return None
+    off = MESH0 + ((n - 1) % 2) * MESH_SIZE
+    _, count, _ = struct.unpack_from("<qII", m, off)
+    if count < 300:
+        return None
+    relocalised, yaw, rt = read_room(m)
+    c, s = math.cos(yaw), math.sin(yaw)
+    ys = []
+    base = off + 16
+    for i in range(count):
+        x0, y0, z0 = struct.unpack_from("<3f", m, base + 12 * i)
+        if relocalised:
+            ty, tz = -x0, z0
+            up = y0 + rt[0] + TRACKING_ORIGIN_Y
+            # Only the height matters here; still reject far vertices by their x/z.
+            left = c * ty - s * tz + rt[1]
+            back = s * ty + c * tz + rt[2]
+            if abs(-left) > 8.0 or abs(back) > 8.0:
+                continue
+        else:
+            up = y0 + TRACKING_ORIGIN_Y
+        ys.append(up)
+    if len(ys) < 300:
+        return None
+    bins = {}
+    for y in ys:
+        b = math.floor(y * 20.0 + 0.5) / 20.0
+        bins[b] = bins.get(b, 0) + 1
+    if prior is not None:
+        # The real floor is normally at or below PICO OS's 1.3 m fallback (the fallback
+        # is 1.3 m below the head; eye height is 1.3-1.8 m). A table is above it, so
+        # only allow a little above the fallback. This keeps a table under the headset
+        # from becoming the floor.
+        near = {
+            b: count for b, count in bins.items()
+            if prior - 0.55 <= b <= prior + 0.12
+        }
+        if near:
+            bins = near
+        else:
+            return None
+    floor_bin = max(bins, key=lambda b: bins[b])
+    inliers = sorted(y for y in ys if abs(y - floor_bin) <= 0.04)
+    if len(inliers) < 100:
+        return None
+    return inliers[len(inliers) // 2]
+
+
 def main():
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     if not runtime:
         print("XDG_RUNTIME_DIR is not set", file=sys.stderr)
         return 1
     wanted_path = os.path.join(runtime, "monado-floor-wanted")
+    detect_path = os.path.join(runtime, "monado-floor-detect")
     out_path = os.path.join(runtime, "monado-floor")
     try:
         f = open(FEED, "r+b", buffering=0)
@@ -57,91 +271,124 @@ def main():
         print(f"{FEED}: bad magic", file=sys.stderr)
         return 1
     print("floor estimate producer: pico4-slam feed ready", flush=True)
-    last_mesh = 0
+
+    last_detect = -1
+    detect_started = None
     last_request = 0.0
     last_write = 0.0
-    cached = None
+    cached_floor = None
+    cached_points = []
+    cached_support = 0
+    cached_trusted = False
+    cached_source = ""
+    last_log = 0.0
+
     while True:
         try:
             if not wanted(wanted_path):
                 time.sleep(0.2)
                 continue
+
             # Keep pico4-slamd feeding its depth pipeline while the shell wants a floor.
             if time.monotonic() - last_request >= 0.5:
                 struct.pack_into("<Q", m, MESH_WANTED, now_ns())
                 m.flush()
                 last_request = time.monotonic()
-            n = struct.unpack_from("<Q", m, MESHES_WRITTEN)[0]
-            if n != last_mesh and n != 0:
-                last_mesh = n
-                slot = (n - 1) % 2
-                off = MESH0 + slot * MESH_SIZE
-                _, count, _ = struct.unpack_from("<qII", m, off)
-                if count >= 100:
-                    room_state = struct.unpack_from("<I", m, ROOM_STATE)[0]
-                    yaw = struct.unpack_from("<d", m, ROOM_YAW)[0]
-                    rt = struct.unpack_from("<3d", m, ROOM_T)
-                    c, s = math.cos(yaw), math.sin(yaw)
-                    # Head's horizontal position, only to reject far walls/furniture.
-                    hx = hz = None
-                    floor_height = None
-                    poses = struct.unpack_from("<Q", m, POSES_WRITTEN)[0]
-                    if poses:
-                        p = POSE0 + ((poses - 1) % 4096) * POSE_SIZE
-                        _, py, pz = struct.unpack_from("<3d", m, p + 8)
-                        hx = -(c * py - s * pz + rt[1])
-                        hz = s * py + c * pz + rt[2]
-                        status = struct.unpack_from("<I", m, p + 124)[0]
-                        fh = struct.unpack_from("<d", m, p + 128)[0]
-                        if status != 0 and math.isfinite(fh):
-                            floor_height = -fh + (rt[0] if room_state == 1 else 0.0)
-                    ys, xs, zs = [], [], []
-                    base = off + 16
-                    for i in range(count):
-                        x0, y0, z0 = struct.unpack_from("<3f", m, base + 12 * i)
-                        ty = -x0
-                        tz = z0
-                        if room_state == 1:
-                            up = y0 + rt[0]
-                            left = c * ty - s * tz + rt[1]
-                            back = s * ty + c * tz + rt[2]
-                            x, z = -left, back
-                        else:
-                            up, x, z = y0, -ty, tz
-                        if hx is not None and (x - hx) ** 2 + (z - hz) ** 2 > 9.0:
-                            continue
-                        if abs(x) > 8.0 or abs(z) > 8.0:
-                            continue
-                        ys.append(up)
-                        xs.append(x)
-                        zs.append(z)
-                    if len(ys) >= 300:
-                        bins = {}
-                        for y in ys:
-                            b = int(math.floor(y * 20.0 + 0.5)) / 20.0
-                            bins[b] = bins.get(b, 0) + 1
-                        floor_bin = max(bins, key=lambda b: bins[b])
-                        inliers = [y for y in ys if abs(y - floor_bin) <= 0.04]
-                        if len(inliers) >= 100:
-                            height = statistics.median(inliers)
-                            support = len(inliers)
-                            points = []
-                            step = max(1, len(ys) // 256)
-                            for i in range(0, len(ys), step):
-                                if abs(ys[i] - height) <= 0.06 and len(points) < 256:
-                                    points.append((xs[i], ys[i], zs[i]))
-                            cached = (height, support, points)
-                            print(f"floor estimate: {height:.3f} m (support {support}, {count} vertices)",
-                                  flush=True)
-            if cached is not None and time.monotonic() - last_write >= 0.4:
-                height, support, points = cached
+
+            # A calibration button (or Auto / the CLI) asks PICO OS's tracker to detect
+            # the floor again. PICO OS's room setup does the same through floor_requests.
+            request = detect_id(detect_path)
+            if request != last_detect:
+                last_detect = request
+                current = struct.unpack_from("<Q", m, FLOOR_REQUESTS)[0]
+                struct.pack_into("<Q", m, FLOOR_REQUESTS, current + 1)
+                m.flush()
+                detect_started = now_ns()
+                cached_floor = None
+                cached_points = []
+                cached_support = 0
+                cached_trusted = False
+                cached_source = ""
+                try:
+                    os.unlink(out_path)
+                except OSError:
+                    pass
+                print("floor estimate: asked PICO OS's tracker for a new ground detection",
+                      flush=True)
+
+            pose = read_pose(m)
+            info = None
+            if pose is not None:
+                ts, status, _, _, _, _ = pose
+                age = (now_ns() - ts) / 1e9
+                if -0.5 <= age <= 1.0:
+                    if detect_started is not None:
+                        candidate = pose_floor(pose)
+                        if candidate is not None:
+                            # Prefer a real plane from a pose the new detection made.
+                            if candidate[1] and ts > detect_started:
+                                info = candidate
+                                detect_started = None
+                            elif (now_ns() - detect_started) / 1e9 > DETECT_FALLBACK_S:
+                                info = candidate
+                                detect_started = None
+                    else:
+                        info = pose_floor(pose)
+
+            if info is not None:
+                height, trusted = info
+                source = "PICO ground detection"
+                if not trusted and detect_started is None:
+                    # PICO OS fell back to "1.3 m below the head" because it found no
+                    # plane. Prefer a real floor from the mesh over that default.
+                    mesh_floor = histogram_floor(m, height)
+                    if mesh_floor is not None:
+                        height, trusted = mesh_floor, True
+                        source = "mesh plane (PICO had no plane)"
+                    else:
+                        source = "PICO 1.3 m fallback (not applied)"
+                if cached_floor is None or abs(height - cached_floor) > 0.0005:
+                    print(f"floor estimate: {height:.3f} m ({source})", flush=True)
+                cached_floor = height
+                cached_trusted = trusted
+                cached_source = source
+            elif cached_floor is None and detect_started is None:
+                fallback = histogram_floor(m)
+                if fallback is not None:
+                    cached_floor = fallback
+                    cached_trusted = True
+                    cached_source = "mesh plane"
+                    print(f"floor estimate: fallback floor {fallback:.3f} m (mesh plane)",
+                          flush=True)
+
+            points = cloud_points(m, cached_floor, pose) if pose is not None else []
+            if points:
+                cached_points = points
+                near = sum(
+                    1 for p in cached_points if cached_floor is not None
+                    and abs(p[1] - cached_floor) <= FLOOR_BAND)
+                cached_support = max(100, near) if cached_trusted else 0
+            elif cached_floor is not None:
+                cached_support = 1000 if cached_trusted else 0
+
+            if cached_floor is not None and time.monotonic() - last_write >= 0.4:
+                height = cached_floor
                 tmp = out_path + ".tmp"
                 with open(tmp, "w") as out:
-                    out.write(f"1 {now_ns()} {height:.6f} {support}\n")
-                    for x, y, z in points:
-                        out.write(f"{x:.4f} {y:.4f} {z:.4f} 1\n")
+                    out.write(f"1 {now_ns()} {height:.6f} {cached_support}\n")
+                    for x, y, z in cached_points:
+                        near = cached_floor is not None and abs(y - cached_floor) <= FLOOR_BAND
+                        out.write(f"{x:.4f} {y:.4f} {z:.4f} {1 if near else 0}\n")
                 os.replace(tmp, out_path)
                 last_write = time.monotonic()
+                now = time.monotonic()
+                if now - last_log > 5.0:
+                    last_log = now
+                    print(
+                        f"floor estimate: {height:.3f} m, support {cached_support}, "
+                        f"{len(cached_points)} cloud points ({cached_source or 'PICO'})",
+                        flush=True,
+                    )
             time.sleep(0.2)
         except Exception as e:  # keep the service alive across a SLAM restart
             print(f"floor estimate: {e!r}", file=sys.stderr, flush=True)
