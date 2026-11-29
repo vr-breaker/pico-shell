@@ -803,14 +803,17 @@ impl DashInterface<AppState> for DashInterfaceLive {
         use crate::backend::input::TrackedDeviceRole;
 
         let mut state = crate::backend::controller_pairing::snapshot();
-        // The tracking driver knows a controller is there even before the station's
-        // next status answer; OR it in so the menu never calls a working controller
-        // missing.
-        for device in &app.input_state.devices {
-            match device.role {
-                TrackedDeviceRole::LeftHand => state.left_connected = true,
-                TrackedDeviceRole::RightHand => state.right_connected = true,
-                _ => {}
+        // The driver's binding status is authoritative: after an unpair, the tracker
+        // can still list the controller for a while, and calling it connected then
+        // would keep the Pair button disabled. Only fall back to the tracked devices
+        // when there is no pairing socket (another runtime, or it is still starting).
+        if !state.available {
+            for device in &app.input_state.devices {
+                match device.role {
+                    TrackedDeviceRole::LeftHand => state.left_connected = true,
+                    TrackedDeviceRole::RightHand => state.right_connected = true,
+                    _ => {}
+                }
             }
         }
         state

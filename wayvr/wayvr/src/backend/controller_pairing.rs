@@ -285,6 +285,10 @@ fn start_pairing(session: &mut Option<Session>, side: ControllerSide, seconds: u
 	state.pairing = Some(side);
 	state.scanning = scanning;
 	state.message = scanning_message(side, seconds);
+	log::info!(
+		"Controller pairing: listening for the {} controller for {seconds} s",
+		side.name()
+	);
 	drop(state);
 
 	let result = (|| -> io::Result<UnixStream> {
@@ -418,6 +422,7 @@ fn finish_pairing(side: ControllerSide, serial: Option<String>, timeout: bool, e
 			error.map_or_else(String::new, |error| format!(" ({error})"))
 		);
 	}
+	log::info!("Controller pairing: {}", state.message);
 }
 
 /// Start the next hand of an automatic scan, or stop once both are connected.
@@ -430,6 +435,7 @@ fn next_scan_hand(session: &mut Option<Session>, scan: &mut Option<AutoScan>) {
 		shared.pairing = None;
 		shared.scanning = false;
 		shared.message = "Both controllers are connected.".into();
+		log::info!("Controller pairing: both controllers are connected");
 		*scan = None;
 		return;
 	}
@@ -455,6 +461,7 @@ fn next_scan_hand(session: &mut Option<Session>, scan: &mut Option<AutoScan>) {
 fn unpair(side: ControllerSide) {
 	let mut state = shared();
 	state.message = format!("Unpairing the {} controller…", side.name());
+	log::info!("Controller pairing: unpairing the {} controller", side.name());
 	drop(state);
 
 	let result = (|| -> io::Result<String> {
@@ -482,6 +489,7 @@ fn unpair(side: ControllerSide) {
 			state.message = "The controller pairing service is not available.".into();
 		}
 	}
+	log::info!("Controller pairing: {}", state.message);
 }
 
 fn refresh_status(state: &mut Shared) {

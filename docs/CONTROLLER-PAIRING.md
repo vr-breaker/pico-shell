@@ -69,9 +69,11 @@ reach it. This is the only runtime change needed; the protocol is unchanged.
 - **ABI**: `wlx-common/src/dash_interface.rs` adds
   `ControllerPairingState`, `ControllerSide`, `ControllerPairingAction`, and
   `DashInterface::controller_pairing` / `controller_pairing_action`.
-  `wayvr/src/overlays/dashboard.rs` combines the socket's answer with the
-  tracking driver's `LeftHand`/`RightHand` devices so a working controller is
-  never shown as missing.
+  `wayvr/src/overlays/dashboard.rs` uses the socket's answer as authoritative:
+  after an unpair the tracker can still list the controller for a while, and
+  treating that ghost as connected kept **Pair** disabled and showed
+  “connected” without a serial. The tracked devices are only a fallback when
+  the socket is unavailable (another runtime, or it is still starting).
 - **Window**: `wayvr/dash-frontend/assets/gui/view/controller_menu.xml` shows
   one row per hand with `Connected` and the serial, or `Pairing…` / `Not
   connected`, followed by **Pair left**, **Unpair left**, **Pair right**,
@@ -135,6 +137,17 @@ Install it as `/data/frame-shell/bin/monado-service-roomview` and restart
 - The temporary `/home/steamos/ui-controller` and `/home/steamos/ui-shot`
   triggers and the fake socket drop-in were removed before committing; the
   deployed library was rebuilt from the clean source.
+
+## Troubleshooting
+
+- “Left/Right: connected” with no serial, while `pico4-station status` says
+  `left disconnected`: the tracker still had the old device. The menu now
+  trusts the driver's binding status, so the hand shows **not connected** and
+  **Pair** is enabled. If a pairing attempt is refused, the journal now logs
+  `Controller pairing: listening for the … controller…` and the final
+  `Controller pairing: …` answer.
+- Pairing needs the controller in its own pairing mode: hold **Trigger + Home**
+  for 6 seconds while the window is listening (`Pair` or `Scan for both`).
 
 ## Rollback
 
