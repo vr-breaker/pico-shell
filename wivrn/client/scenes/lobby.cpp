@@ -249,7 +249,9 @@ std::unique_ptr<wivrn_session> scenes::lobby::connect_to_session(wivrn_discover:
 	}
 
 	// Only the automatically discovered servers already have their IP addresses available
-	if (manual_connection)
+	// A discovered server already has addresses; resolving its mDNS name again
+	// would fail on systems without nss-mdns.
+	if (manual_connection and service.addresses.empty())
 	{
 		addrinfo hint{
 		        .ai_flags = AI_ADDRCONFIG,
@@ -432,8 +434,18 @@ void scenes::lobby::update_server_list()
 		}
 		else
 		{
+			// A manual server keeps the address the user entered: discovery may
+			// only provide an mDNS name such as "pc", which resolvers without
+			// nss-mdns cannot turn back into an address on reconnect.
+			auto manual_hostname = server->second.service.hostname;
+			auto manual_port = server->second.service.port;
 			server->second.visible = true;
 			server->second.service = service;
+			if (server->second.manual)
+			{
+				server->second.service.hostname = std::move(manual_hostname);
+				server->second.service.port = manual_port;
+			}
 			server->second.compatible = compatible;
 		}
 	}

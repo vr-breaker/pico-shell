@@ -80,13 +80,17 @@ uint32_t v4l2_codec(wivrn::video_codec codec)
 	}
 }
 
-bool is_iris_decoder(int fd)
+bool is_supported_decoder(int fd)
 {
 	v4l2_capability caps{};
 	if (xioctl(fd, VIDIOC_QUERYCAP, &caps) < 0)
 		return false;
+	const char * driver = reinterpret_cast<const char *>(caps.driver);
+	// Iris is the decoder on newer Snapdragon SoCs, Venus on the XR2 (PICO 4).
+	const bool supported_driver = std::strcmp(driver, "iris_driver") == 0 ||
+	                              std::strcmp(driver, "qcom-venus") == 0;
 	const uint32_t capabilities = caps.capabilities & V4L2_CAP_DEVICE_CAPS ? caps.device_caps : caps.capabilities;
-	return std::strcmp(reinterpret_cast<const char *>(caps.driver), "iris_driver") == 0 &&
+	return supported_driver &&
 	       (capabilities & V4L2_CAP_VIDEO_M2M_MPLANE) && (capabilities & V4L2_CAP_STREAMING);
 }
 
@@ -119,7 +123,7 @@ wivrn::fd_base find_device(wivrn::video_codec codec)
 			continue;
 
 		const bool suitable =
-		        is_iris_decoder(probe_fd) &&
+		        is_supported_decoder(probe_fd) &&
 		        supports_format(probe_fd, output_type, pixel_format);
 
 		close(probe_fd);
@@ -140,7 +144,7 @@ wivrn::fd_base find_device(wivrn::video_codec codec)
 	}
 
 	throw std::runtime_error(
-	        "No iris V4L2 decoder supports the requested codec");
+	        "No V4L2 decoder supports the requested codec");
 }
 
 bool has_extension(std::string_view name)
@@ -600,13 +604,14 @@ void decoder::setup_capture_queue()
 	v4l2_format fmt{};
 	fmt.type = capture_type;
 	ioctl_or_throw(fd.get_fd(), VIDIOC_G_FMT, &fmt, "VIDIOC_G_FMT(CAPTURE)");
-	// The SteamOS 0.5.10 kernel defaults 10-bit streams to UBWC Q10C: ask for the linear format instead
+	// The SteamOS 0.5.10 kernel defaults 10-bit streams to UBWC Q10C, and Venus defaults to Q08C:
+	// ask for the linear format instead
 	if (vk_format_for_capture(fmt.fmt.pix_mp.pixelformat) == vk::Format::eUndefined)
 	{
 		uint32_t compressed = fmt.fmt.pix_mp.pixelformat;
 		fmt.fmt.pix_mp.pixelformat = compressed == v4l2_fourcc('Q', '1', '0', 'C') ? V4L2_PIX_FMT_P010 : V4L2_PIX_FMT_NV12;
 		ioctl_or_throw(fd.get_fd(), VIDIOC_S_FMT, &fmt, "VIDIOC_S_FMT(CAPTURE)");
-		spdlog::info("V4L2 iris CAPTURE default {:.4}, requested {}",
+		spdlog::info("V4L2 CAPTURE default {:.4}, requested {}",
 		             reinterpret_cast<const char *>(&compressed),
 		             capture_format_name(fmt.fmt.pix_mp.pixelformat));
 	}
@@ -842,40 +847,29 @@ void decoder::worker_loop(std::stop_token stop_token)
 			if (stop_token.stop_requested())
 				break;
 
-			std::array<pollfd, 2> pfds{{
-			        {.fd = fd.get_fd(), .events = static_cast<short>(POLLIN | POLLPRI | (queued_output_count ? POLLOUT : 0))},
-			        {.fd = recycle->wake_fd.get_fd(), .events = POLLIN},
-			}};
+			// Venus reports POLLPRI and POLLOUT even when there is nothing to
+			// dequeue, so a blocking poll on the device fd spins. Wake on new
+			// input and otherwise service the V4L2 queues every 2 ms, well
+			// below a frame time.
+			pollfd wake{
+			        .fd = recycle->wake_fd.get_fd(),
+			        .events = POLLIN,
+			};
 
 			int result;
 			do
-				result = poll(pfds.data(), pfds.size(), -1);
+				result = poll(&wake, 1, 2);
 			while (result < 0 && errno == EINTR);
 			if (result < 0)
-				throw std::runtime_error("poll failed for iris decoder: " + std::string(std::strerror(errno)));
+				throw std::runtime_error("poll failed for V4L2 decoder: " + std::string(std::strerror(errno)));
 
-			if (pfds[1].revents & POLLIN)
+			if (wake.revents & POLLIN)
 			{
 				uint64_t value;
 				while (read(recycle->wake_fd.get_fd(), &value, sizeof(value)) < 0 && errno == EINTR)
 				{
 				}
 			}
-
-			if (stop_token.stop_requested())
-				break;
-
-			recycle_capture_buffers();
-			if (pfds[0].revents & POLLPRI)
-				handle_events();
-			if (capture_streaming && (pfds[0].revents & POLLIN))
-				drain_capture();
-			if (pfds[0].revents & POLLOUT)
-				reclaim_output_buffers();
-			if (pfds[0].revents & (POLLHUP | POLLNVAL))
-				throw std::runtime_error("iris decoder poll returned a hangup/invalid fd");
-
-			queue_ready_frames();
 		}
 	}
 	catch (...)
