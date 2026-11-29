@@ -214,8 +214,8 @@ void add_battery_bar(scene & scene, entt::entity controller, bool right, control
 	glm::vec3 up_axis = glm::cross(normal, long_axis);
 
 	node.parent = controller;
-	// Flush with the bottom bevel, just above the power button's cover.
-	node.position = glm::vec3(0.00814f * sx, -0.01940f, 0.06894f) + normal * 0.0015f;
+	// Flush with the bottom bevel, on the power button's cover.
+	node.position = glm::vec3(0.00814f * sx, -0.02140f, 0.07150f) + normal * 0.0015f;
 	node.orientation = glm::quat_cast(glm::mat3(long_axis, up_axis, normal));
 	node.scale = glm::vec3(0.0140f, 0.0026f, 0.0006f);
 	node.visible = false;
@@ -495,6 +495,16 @@ void input_profile::apply(
         bool hide_right_ray,
         std::span<glm::mat4> world_to_window)
 {
+	// Debug: /home/steamos/ctrl-test puts both controllers in front of the
+	// view at fixed poses, so the models and the battery strips can be checked
+	// without holding them (and while the headset lies still).
+	const bool test_mode = std::filesystem::exists("/home/steamos/ctrl-test");
+	std::optional<std::pair<glm::vec3, glm::quat>> test_view;
+	if (test_mode)
+	{
+		test_view = application::locate_controller(application::space(xr::spaces::view), world_space, predicted_display_time);
+	}
+
 	for (auto && [entity, node, space]: scene.view<components::node, components::bound_space>().each())
 	{
 		if ((space.space == xr::spaces::grip_left and hide_left_controller) or
@@ -503,8 +513,30 @@ void input_profile::apply(
 		    (space.space == xr::spaces::aim_right and hide_right_ray))
 		{
 			node.visible = false;
+			continue;
 		}
-		else if (auto location = application::locate_controller(application::space(space.space), world_space, predicted_display_time + space.Δt); location)
+
+		std::optional<std::pair<glm::vec3, glm::quat>> location;
+
+		if (test_view and (space.space == xr::spaces::grip_left or space.space == xr::spaces::grip_right))
+		{
+			const bool left = space.space == xr::spaces::grip_left;
+			const glm::quat rotation = test_view->second * glm::angleAxis(glm::radians(90.f), glm::vec3(1, 0, 0));
+			const glm::vec3 at = test_view->first +
+			                     glm::mat3_cast(test_view->second) *
+			                             glm::vec3(left ? -0.16f : 0.16f, -0.02f, -0.38f);
+			location = std::make_pair(at, rotation);
+		}
+		else if (test_view and (space.space == xr::spaces::aim_left or space.space == xr::spaces::aim_right))
+		{
+			// Only the models are interesting; hide the laser rays.
+			node.visible = false;
+			continue;
+		}
+		if (not location)
+			location = application::locate_controller(application::space(space.space), world_space, predicted_display_time + space.Δt);
+
+		if (location)
 		{
 			node.visible = true;
 

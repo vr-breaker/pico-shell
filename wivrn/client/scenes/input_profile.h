@@ -23,6 +23,7 @@
 #include <entt/fwd.hpp>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <glm/glm.hpp>
 #include <magic_enum_containers.hpp>
 #include <span>
@@ -52,6 +53,7 @@ struct input_profile
 
 	controller_battery_bar left_battery_bar;
 	controller_battery_bar right_battery_bar;
+
 
 	magic_enum::containers::array<xr::spaces, std::pair<glm::vec3, glm::quat>> offset;
 

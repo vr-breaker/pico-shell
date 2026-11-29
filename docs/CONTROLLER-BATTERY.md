@@ -40,9 +40,11 @@ as 0/20/40/60/80/100 %.
   controller model's root node. The transform places it on the bevel next to
   the power button: the long axis across the handle, the normal
   `(±0.009, 0.727, 0.686)` (the button face is the +Y side, mirrored per hand),
-  the centre at the button's cover (68.94 mm down the handle), and the bar
-  14.0 × 2.6 × 0.6 mm. It sits 1.5 mm proud of the bevel, flush with the
-  curved shell at the bottom; the first attempt was mirrored in X and inside the surface, which put
+  the centre at the button's cover (71.5 mm down the handle), and the bar
+  14.0 × 2.6 × 0.6 mm. It sits 1.5 mm proud of the bevel and is **curved**
+  in its own mesh (20 segments, the ends pulled 1.1 units ≈ 0.66 mm toward
+  the handle) so it follows the cylindrical shell instead of floating at the
+  ends; the first attempt was mirrored in X and inside the surface, which put
   it near the tracking ring. The fill mesh is cloned per hand
   (the glTF cache shares meshes) and gets its own material, whose host-visible
   uniform buffer is rewritten when the level changes, setting both the base
@@ -119,6 +121,15 @@ empty. The driver now sets
 `present=true, charge=0.4` for the left and `1.0` for the right controller.
 No pairing support was missing: the PICO 4 controllers pair over the station
 radio exactly as before.
+
+## Inspecting without holding the controllers
+
+With `/home/steamos/ctrl-test` present, the client places both models at fixed
+poses in front of the current view (0.38 m forward, 0.02 m down, ±0.16 m to
+the sides, rotated 90° about X so the handle points down and the button face
+towards the user) and hides the rays. Removing the file returns them to live
+tracking. This is how the strip position was checked while the headset lay
+still: a shell screenshot showed both strips seated on the bottom bevel.
 
 ## Verified
 
