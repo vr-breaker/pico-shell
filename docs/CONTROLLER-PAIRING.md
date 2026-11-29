@@ -78,9 +78,18 @@ reach it. This is the only runtime change needed; the protocol is unchanged.
   one row per hand with `Connected` and the serial, or `Pairing…` / `Not
   connected`, followed by **Pair left**, **Unpair left**, **Pair right**,
   **Unpair right**, **Scan for both** and **Stop**. The status line carries the
-  worker's message (for example “Hold Trigger and Home…” or “Both controllers
-  are connected.”). `update_controller_menu` refreshes it every 500 ms and
-  disables impossible actions.
+  worker's state (for example “Listening for a controller…” or “Both
+  controllers are connected.”). `update_controller_menu` refreshes it every
+  500 ms and disables impossible actions. The long help text and the status
+  line use `wrap="1" width="100%"`, so they stay inside the 400 px window.
+- **Localization**: all of the window's text (title, heading, side names,
+  buttons, statuses, errors and the Trigger + Home help) is under the
+  `CONTROLLER_PAIRING.*` translation keys in `en.csv` and every supported
+  language JSON (`en`, `de`, `es`, `it`, `ja`, `pl`, `ru`, `zh_CN`). The worker
+  returns a structured `ControllerPairingMessage`; the frontend formats it, so
+  dynamic messages such as “No controller found (Left)” are translated too.
+  Side names in messages are passed as a separate translated argument to avoid
+  grammatical-case mistakes.
 - **Where to open it**: Settings → Controls → **Controller pairing**. The
   button opens the same window without starting a scan.
 - **Startup prompt**: `wayvr/src/frame_shell/keys.rs`, in the existing 5 s
@@ -136,7 +145,9 @@ Install it as `/data/frame-shell/bin/monado-service-roomview` and restart
   window` 20 s after the shell started.
 - The temporary `/home/steamos/ui-controller` and `/home/steamos/ui-shot`
   triggers and the fake socket drop-in were removed before committing; the
-  deployed library was rebuilt from the clean source.
+  deployed library was rebuilt from the clean source. The final Russian UI
+  (the dashboard's language on this headset) showed “Сопряжение контроллеров”,
+  translated side/status/buttons, and the help text wrapped inside the window.
 
 ## Troubleshooting
 

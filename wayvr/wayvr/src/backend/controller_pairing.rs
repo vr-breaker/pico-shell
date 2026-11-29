@@ -23,7 +23,9 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use wlx_common::dash_interface::{ControllerPairingAction, ControllerPairingState, ControllerSide};
+use wlx_common::dash_interface::{
+	ControllerPairingAction, ControllerPairingMessage, ControllerPairingState, ControllerSide,
+};
 
 /// The runtime's pairing socket, in the session's runtime directory.
 const SOCKET_NAME: &str = "pico4-station";
@@ -45,7 +47,7 @@ struct Shared {
 	right: Option<String>,
 	pairing: Option<ControllerSide>,
 	scanning: bool,
-	message: String,
+	message: ControllerPairingMessage,
 }
 
 impl Shared {
@@ -76,7 +78,7 @@ impl Shared {
 			right_serial: self.right.clone(),
 			pairing: self.pairing,
 			scanning: self.scanning,
-			message: self.message.clone(),
+			message: self.message,
 		}
 	}
 }
@@ -241,7 +243,7 @@ fn worker(receiver: Receiver<Command>) {
 				let mut state = shared();
 				state.pairing = None;
 				state.scanning = false;
-				state.message = "Pairing stopped.".into();
+				state.message = ControllerPairingMessage::Stopped;
 			}
 			Err(mpsc::RecvTimeoutError::Disconnected) => break,
 			Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -265,7 +267,7 @@ fn worker(receiver: Receiver<Command>) {
 					let mut state = shared();
 					state.pairing = None;
 					state.scanning = false;
-					state.message = "The controller pairing connection closed.".into();
+					state.message = ControllerPairingMessage::ConnectionClosed;
 					scan = None;
 				}
 			}
@@ -284,7 +286,7 @@ fn start_pairing(session: &mut Option<Session>, side: ControllerSide, seconds: u
 	state.available = true;
 	state.pairing = Some(side);
 	state.scanning = scanning;
-	state.message = scanning_message(side, seconds);
+	state.message = ControllerPairingMessage::Listening(side);
 	log::info!(
 		"Controller pairing: listening for the {} controller for {seconds} s",
 		side.name()
@@ -312,16 +314,9 @@ fn start_pairing(session: &mut Option<Session>, side: ControllerSide, seconds: u
 			state.available = false;
 			state.pairing = None;
 			state.scanning = false;
-			state.message = "The controller pairing service is not available.".into();
+			state.message = ControllerPairingMessage::Unavailable;
 		}
 	}
-}
-
-fn scanning_message(side: ControllerSide, seconds: u32) -> String {
-	format!(
-		"Listening for the {} controller for {seconds} s. Hold Trigger and Home on it for 6 seconds to put it in pairing mode.",
-		side.name()
-	)
 }
 
 enum SessionPoll {
@@ -410,19 +405,22 @@ fn poll_session(mut session: Session) -> SessionPoll {
 fn finish_pairing(side: ControllerSide, serial: Option<String>, timeout: bool, error: Option<String>) {
 	let mut state = shared();
 	state.pairing = None;
-	if let Some(serial) = serial {
+	let message = if let Some(serial) = serial {
 		state.set_connected(side, Some(serial.clone()));
-		state.message = format!("{} controller connected ({}).", side.title(), serial);
+		log::info!("Controller pairing: {} controller connected ({serial})", side.name());
+		ControllerPairingMessage::Paired(side)
 	} else if timeout {
-		state.message = format!("No {} controller found. Put it in pairing mode and try again.", side.name());
+		log::info!("Controller pairing: no {} controller found", side.name());
+		ControllerPairingMessage::Timeout(side)
 	} else {
-		state.message = format!(
-			"The {} controller could not be paired{}.",
+		log::info!(
+			"Controller pairing: {} controller could not be paired{}",
 			side.name(),
 			error.map_or_else(String::new, |error| format!(" ({error})"))
 		);
-	}
-	log::info!("Controller pairing: {}", state.message);
+		ControllerPairingMessage::PairFailed(side)
+	};
+	state.message = message;
 }
 
 /// Start the next hand of an automatic scan, or stop once both are connected.
@@ -434,7 +432,7 @@ fn next_scan_hand(session: &mut Option<Session>, scan: &mut Option<AutoScan>) {
 	if shared.left.is_some() && shared.right.is_some() {
 		shared.pairing = None;
 		shared.scanning = false;
-		shared.message = "Both controllers are connected.".into();
+		shared.message = ControllerPairingMessage::BothConnected;
 		log::info!("Controller pairing: both controllers are connected");
 		*scan = None;
 		return;
@@ -460,7 +458,7 @@ fn next_scan_hand(session: &mut Option<Session>, scan: &mut Option<AutoScan>) {
 
 fn unpair(side: ControllerSide) {
 	let mut state = shared();
-	state.message = format!("Unpairing the {} controller…", side.name());
+	state.message = ControllerPairingMessage::Unpairing(side);
 	log::info!("Controller pairing: unpairing the {} controller", side.name());
 	drop(state);
 
@@ -478,18 +476,19 @@ fn unpair(side: ControllerSide) {
 	match result {
 		Ok(answer) if answer.starts_with("unpaired") => {
 			state.set_connected(side, None);
-			state.message = format!("{} controller unpaired.", side.title());
+			state.message = ControllerPairingMessage::Unpaired(side);
+			log::info!("Controller pairing: {} controller unpaired", side.name());
 		}
 		Ok(answer) => {
-			state.message = format!("Could not unpair the {} controller: {answer}.", side.name());
+			state.message = ControllerPairingMessage::UnpairFailed(side);
+			log::info!("Controller pairing: could not unpair the {} controller: {answer}", side.name());
 		}
 		Err(error) => {
 			log::warn!("Controller unpairing: {error}");
 			state.available = false;
-			state.message = "The controller pairing service is not available.".into();
+			state.message = ControllerPairingMessage::Unavailable;
 		}
 	}
-	log::info!("Controller pairing: {}", state.message);
 }
 
 fn refresh_status(state: &mut Shared) {

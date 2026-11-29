@@ -130,6 +130,24 @@ pub enum ControllerPairingAction {
 	Stop,
 }
 
+/// The last thing the pairing worker reported, for the menu's status line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ControllerPairingMessage {
+	#[default]
+	None,
+	Listening(ControllerSide),
+	Paired(ControllerSide),
+	Timeout(ControllerSide),
+	PairFailed(ControllerSide),
+	Unpairing(ControllerSide),
+	Unpaired(ControllerSide),
+	UnpairFailed(ControllerSide),
+	BothConnected,
+	Stopped,
+	ConnectionClosed,
+	Unavailable,
+}
+
 /// The controllers' binding state and the pairing in progress.
 #[derive(Clone, Default)]
 pub struct ControllerPairingState {
@@ -144,7 +162,7 @@ pub struct ControllerPairingState {
 	/// A scan for both controllers is running.
 	pub scanning: bool,
 	/// What the menu shows under the buttons.
-	pub message: String,
+	pub message: ControllerPairingMessage,
 }
 
 #[derive(Clone, Copy, Default)]

@@ -26,8 +26,8 @@ use wlx_common::{
 	frame_power,
 	audio,
 	dash_interface::{
-		AudioControl, BoxDashInterface, ConfigChangeKind, ControllerPairingAction, ControllerSide,
-		DashPlayspaceTask, ShellRequest,
+		AudioControl, BoxDashInterface, ConfigChangeKind, ControllerPairingAction,
+		ControllerPairingMessage, ControllerSide, DashPlayspaceTask, ShellRequest,
 	},
 	locale::WayVRLangProvider,
 	palette::load_palette,
@@ -39,6 +39,27 @@ const BATTERY_MID: wgui::drawing::Color = wgui::drawing::Color::new(0.95, 0.75, 
 const BATTERY_LOW: wgui::drawing::Color = wgui::drawing::Color::new(0.9, 0.35, 0.3, 1.);
 const BATTERY_CHARGING: wgui::drawing::Color = wgui::drawing::Color::new(0.38, 0.62, 0.9, 1.);
 const BATTERY_UNKNOWN: wgui::drawing::Color = wgui::drawing::Color::new(0.55, 0.55, 0.6, 1.);
+
+/// A side name translated for the current language, used as an argument in pairing strings.
+fn controller_side_name(globals: &WguiGlobals, side: ControllerSide) -> String {
+	globals
+		.i18n()
+		.translate(match side {
+			ControllerSide::Left => "CONTROLLER_PAIRING.SIDE_LEFT",
+			ControllerSide::Right => "CONTROLLER_PAIRING.SIDE_RIGHT",
+		})
+		.to_string()
+}
+
+/// A translation key with `{}` arguments, joined as `KEY;arg1;arg2`.
+fn pairing_translation(key: &str, args: &[&str]) -> Translation {
+	let mut text = key.to_owned();
+	for arg in args {
+		text.push(';');
+		text.push_str(arg);
+	}
+	Translation::from_translation_key(&text)
+}
 
 use crate::{
 	assets,
@@ -1003,9 +1024,10 @@ impl<T: 'static> Frontend<T> {
 	}
 
 	fn action_show_controller_menu(&mut self, data: &mut T, auto: bool) -> anyhow::Result<()> {
+		let title = self.globals.i18n().translate("CONTROLLER_PAIRING.TITLE").to_string();
 		let state = self.open_shell_menu(
 			&self.window_controllers.clone(),
-			"Controllers",
+			&title,
 			"gui/view/controller_menu.xml",
 		)?;
 		for (id, action) in [
@@ -1053,28 +1075,20 @@ impl<T: 'static> Frontend<T> {
 		self.controllers_updated = Some(std::time::Instant::now());
 
 		let pairing = self.interface.controller_pairing(data);
-		let status_text = |side: ControllerSide, connected: bool, serial: &Option<String>| {
-			if connected {
-				serial.as_ref().map_or_else(
-					|| format!("{}: connected", side.title()),
-					|serial| format!("{}: connected  ({serial})", side.title()),
-				)
-			} else if pairing.pairing == Some(side) {
-				format!("{}: pairing…", side.title())
-			} else {
-				format!("{}: not connected", side.title())
-			}
-		};
-		for (id, side, connected, serial) in [
+		let left_name = controller_side_name(&self.globals, ControllerSide::Left);
+		let right_name = controller_side_name(&self.globals, ControllerSide::Right);
+		for (id, side, side_name, connected, serial) in [
 			(
 				"left_status",
 				ControllerSide::Left,
+				left_name.as_str(),
 				pairing.left_connected,
 				&pairing.left_serial,
 			),
 			(
 				"right_status",
 				ControllerSide::Right,
+				right_name.as_str(),
 				pairing.right_connected,
 				&pairing.right_serial,
 			),
@@ -1087,29 +1101,68 @@ impl<T: 'static> Frontend<T> {
 				} else {
 					BATTERY_UNKNOWN
 				};
+				let text = if connected {
+					serial.as_ref().map_or_else(
+						|| pairing_translation("CONTROLLER_PAIRING.STATUS_CONNECTED_NO_SERIAL", &[side_name]),
+						|serial| pairing_translation("CONTROLLER_PAIRING.STATUS_CONNECTED", &[side_name, serial]),
+					)
+				} else if pairing.pairing == Some(side) {
+					pairing_translation("CONTROLLER_PAIRING.STATUS_PAIRING", &[side_name])
+				} else {
+					pairing_translation("CONTROLLER_PAIRING.STATUS_NOT_CONNECTED", &[side_name])
+				};
 				let mut label = label.widget.cast::<WidgetLabel>()?;
-				label.set_text(
-					&mut self.layout.common(),
-					Translation::from_raw_text(&status_text(side, connected, serial)),
-				);
+				label.set_text(&mut self.layout.common(), text);
 				label.set_color(&mut self.layout.common(), color.into(), false);
 			}
 		}
 
 		if let Ok(label) = state.fetch_widget(&self.layout.state, "controller_pairing_status") {
-			let text = if pairing.message.is_empty() {
-				if pairing.available {
-					"Ready.".to_owned()
-				} else {
-					"The controller pairing service is not available.".to_owned()
+			let side_name = |side| controller_side_name(&self.globals, side);
+			let text = match pairing.message {
+				ControllerPairingMessage::None => {
+					if pairing.available {
+						pairing_translation("CONTROLLER_PAIRING.READY", &[])
+					} else {
+						pairing_translation("CONTROLLER_PAIRING.UNAVAILABLE", &[])
+					}
 				}
-			} else {
-				pairing.message.clone()
+				ControllerPairingMessage::Listening(side) => {
+					pairing_translation("CONTROLLER_PAIRING.LISTENING", &[&side_name(side)])
+				}
+				ControllerPairingMessage::Paired(side) => {
+					pairing_translation("CONTROLLER_PAIRING.PAIRED", &[&side_name(side)])
+				}
+				ControllerPairingMessage::Timeout(side) => {
+					pairing_translation("CONTROLLER_PAIRING.TIMEOUT", &[&side_name(side)])
+				}
+				ControllerPairingMessage::PairFailed(side) => {
+					pairing_translation("CONTROLLER_PAIRING.PAIR_FAILED", &[&side_name(side)])
+				}
+				ControllerPairingMessage::Unpairing(side) => {
+					pairing_translation("CONTROLLER_PAIRING.UNPAIRING", &[&side_name(side)])
+				}
+				ControllerPairingMessage::Unpaired(side) => {
+					pairing_translation("CONTROLLER_PAIRING.UNPAIRED", &[&side_name(side)])
+				}
+				ControllerPairingMessage::UnpairFailed(side) => {
+					pairing_translation("CONTROLLER_PAIRING.UNPAIR_FAILED", &[&side_name(side)])
+				}
+				ControllerPairingMessage::BothConnected => {
+					pairing_translation("CONTROLLER_PAIRING.BOTH_CONNECTED", &[])
+				}
+				ControllerPairingMessage::Stopped => pairing_translation("CONTROLLER_PAIRING.STOPPED", &[]),
+				ControllerPairingMessage::ConnectionClosed => {
+					pairing_translation("CONTROLLER_PAIRING.CONNECTION_CLOSED", &[])
+				}
+				ControllerPairingMessage::Unavailable => {
+					pairing_translation("CONTROLLER_PAIRING.UNAVAILABLE", &[])
+				}
 			};
 			label
 				.widget
 				.cast::<WidgetLabel>()?
-				.set_text(&mut self.layout.common(), Translation::from_raw_text(&text));
+				.set_text(&mut self.layout.common(), text);
 		}
 
 		let busy = pairing.pairing.is_some() || pairing.scanning;
