@@ -861,6 +861,14 @@ impl DashInterface<AppState> for DashInterfaceLive {
         crate::backend::services::command(command)
     }
 
+    fn wivrn_autostart(&mut self, _app: &mut AppState) -> Option<bool> {
+        crate::backend::services::wivrn_autostart()
+    }
+
+    fn set_wivrn_autostart(&mut self, _app: &mut AppState, enabled: bool) -> anyhow::Result<()> {
+        crate::backend::services::set_wivrn_autostart(enabled)
+    }
+
     #[cfg(feature = "openxr")]
     fn monado_metrics_set_enabled(&mut self, app: &mut AppState, enabled: bool) -> bool {
         #[cfg(feature = "feat-monado-metrics")]

@@ -3,11 +3,11 @@ use strum::{AsRefStr, EnumProperty, EnumString};
 use wgui::{
 	assets::AssetPathRef,
 	color::WguiColorName,
-	components::tabs::ComponentTabs,
+	components::{checkbox::ComponentCheckbox, tabs::ComponentTabs},
 	event::StyleSetRequest,
 	globals::WguiGlobals,
 	i18n::Translation,
-	layout::{Layout, WidgetID},
+	layout::{Layout, LayoutTask, WidgetID},
 	log::LogErr,
 	parser::{Fetchable, ParseDocumentParams, ParserState},
 	renderer_vk::text::{FontWeight, TextStyle, WguiTextShadow},
@@ -91,6 +91,7 @@ pub(crate) enum Task {
 	ResetPlayspace,
 	ResetPlayspaceCenter,
 	SavePlayspaceCenter,
+	SetWivrnAutostart(bool),
 	SetTab(TabNameEnum),
 	/// A command line for the WiVRn client (capture screenshot, record start/stop)
 	ShellCommand(&'static str),
@@ -105,6 +106,7 @@ struct SettingsMountParams<'a> {
 	frontend_tasks: &'a FrontendTasks,
 	id_parent: WidgetID,
 	feats: InterfaceFeats,
+	wivrn_autostart: Option<bool>,
 }
 
 struct SettingUpdatedParams<'a> {
@@ -178,6 +180,21 @@ impl<T> Tab<T> for TabSettings<T> {
 			}
 		}
 
+		// The WiVRn startup connection is a Frame Shell file, not a config value.
+		let wivrn_autostart = frontend.interface.wivrn_autostart(data);
+		if let Ok(id) = self.state.get_widget_id("wivrn_autostart") {
+			frontend
+				.layout
+				.tasks
+				.push(LayoutTask::SetWidgetVisible(id, wivrn_autostart.is_some()));
+		}
+		if let Some(enabled) = wivrn_autostart
+			&& let Ok(checkbox) = self.state.fetch_component_as::<ComponentCheckbox>("wivrn_autostart")
+		{
+			let mut common = frontend.layout.common();
+			checkbox.set_checked(&mut common, enabled);
+		}
+
 		let mut changed = None;
 		for task in self.tasks.drain() {
 			match task {
@@ -186,6 +203,16 @@ impl<T> Tab<T> for TabSettings<T> {
 				}
 				Task::ShellCommand(command) => {
 					self.frontend_tasks.push(FrontendTask::WivrnCommand(command.into()));
+				}
+				Task::SetWivrnAutostart(enabled) => {
+					if let Err(error) = frontend.interface.set_wivrn_autostart(data, enabled) {
+						log::warn!("Could not set WiVRn autostart: {error}");
+					}
+					if !enabled {
+						// Stop the stream now; the launcher skips the auto-connect on the next start.
+						self.frontend_tasks
+							.push(FrontendTask::WivrnCommand("disconnect".into()));
+					}
 				}
 				Task::UpdateBool(setting, n) => {
 					self.tasks.push(Task::SettingUpdated(setting));
@@ -754,6 +781,7 @@ impl<T> TabSettings<T> {
 		} else {
 			None
 		};
+		let wivrn_autostart = frontend.interface.wivrn_autostart(data);
 
 		let mut mp = MacroParams {
 			layout: &mut frontend.layout,
@@ -770,6 +798,7 @@ impl<T> TabSettings<T> {
 			id_parent: root,
 			frontend_tasks: &self.frontend_tasks,
 			feats: self.feats,
+			wivrn_autostart,
 		};
 
 		match name {

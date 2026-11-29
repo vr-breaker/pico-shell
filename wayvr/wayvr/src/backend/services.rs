@@ -75,6 +75,37 @@ pub fn command(command: ServiceCommand) -> anyhow::Result<()> {
         .map_err(|_| anyhow::anyhow!("the service worker is gone"))
 }
 
+/// Whether Frame Shell asks the WiVRn client to connect to a PC on startup.
+/// `None` when this is not the headset shell (no Frame Shell install under HOME).
+pub fn wivrn_autostart() -> Option<bool> {
+    let path = wivrn_autostart_path()?;
+    Some(
+        std::fs::read_to_string(path)
+            .map(|value| value.trim() != "0")
+            .unwrap_or(true),
+    )
+}
+
+/// Write the startup choice. Frame Shell and WayVR still start; only the WiVRn
+/// client's automatic connection to a PC is skipped on the next start.
+pub fn set_wivrn_autostart(enabled: bool) -> anyhow::Result<()> {
+    let path =
+        wivrn_autostart_path().ok_or_else(|| anyhow::anyhow!("Frame Shell is not installed"))?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&path, if enabled { "1\n" } else { "0\n" })?;
+    Ok(())
+}
+
+fn wivrn_autostart_path() -> Option<std::path::PathBuf> {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
+    if !home.join(".local/share/frame-shell").is_dir() {
+        return None;
+    }
+    Some(home.join(".config/frame-shell/wivrn-autostart"))
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -130,6 +130,31 @@ pub fn options_checkbox(mp: &mut MacroParams, parent: WidgetID, setting: Setting
 	Ok(())
 }
 
+/// The WiVRn client's automatic PC connection on startup, stored outside the config file.
+pub fn options_wivrn_autostart(mp: &mut MacroParams, parent: WidgetID, checked: bool) -> anyhow::Result<()> {
+	let id = "wivrn_autostart";
+	let mut params = TemplateParams::new();
+	params.insert("id", id);
+	params.insert("translation", "APP_SETTINGS.WIVRN_AUTOSTART");
+	params.insert("tooltip", "APP_SETTINGS.WIVRN_AUTOSTART_HELP");
+	params.insert("checked", if checked { "1" } else { "0" });
+
+	let id_cell = horiz_cell(mp.layout, parent)?;
+	mp.parser_state
+		.instantiate_template(mp.doc_params, "CheckBoxSetting", mp.layout, id_cell, params)?;
+
+	let checkbox = mp.parser_state.fetch_component_as::<ComponentCheckbox>(id)?;
+	checkbox.on_toggle(Box::new({
+		let tasks = mp.tasks.clone();
+		move |_common, event| {
+			tasks.push(Task::SetWivrnAutostart(event.checked));
+			Ok(())
+		}
+	}));
+
+	Ok(())
+}
+
 pub fn options_slider_f32(
 	mp: &mut MacroParams,
 	parent: WidgetID,

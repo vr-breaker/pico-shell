@@ -322,6 +322,15 @@ pub trait DashInterface<T> {
 	fn service_command(&mut self, _data: &mut T, _command: ServiceCommand) -> anyhow::Result<()> {
 		Ok(())
 	}
+	/// Whether the WiVRn client connects to a PC automatically on startup, or `None` when this backend
+	/// does not manage it. Frame Shell and WayVR run either way.
+	fn wivrn_autostart(&mut self, _data: &mut T) -> Option<bool> {
+		None
+	}
+	/// Enable or disable the WiVRn client's automatic PC connection on the next start.
+	fn set_wivrn_autostart(&mut self, _data: &mut T, _enabled: bool) -> anyhow::Result<()> {
+		Ok(())
+	}
 	fn monado_metrics_set_enabled(&mut self, data: &mut T, enabled: bool) -> bool;
 	fn monado_metrics_dump_session_frames(&mut self, data: &mut T) -> Vec<MonadoDumpSessionFrame>;
 	fn playspace_task(&mut self, data: &mut T, task: DashPlayspaceTask) -> anyhow::Result<()>;

@@ -97,6 +97,11 @@ the PC dashboard's settings.
 After installation, an application is added that you can "start" from SteamVR's "Launch Program" menu, which
 switches the headset to the Monado session. The frame shell's power menu has an option to switch back to SteamVR.
 
+To stop Frame Shell from connecting to a PC automatically on start, open **Settings → Misc → Frame Shell** and
+clear **Start WiVRn automatically**. Frame Shell and WayVR still start; open the WiVRn tab and press **Connect**
+when you want a PC. The choice is stored in `~/.config/frame-shell/wivrn-autostart`, read by the shell launcher,
+and applies on the next start. The per-PC **Auto** chip in the WiVRn tab is separate and still applies.
+
 ## More
 
 - [DEVELOPMENT.md](DEVELOPMENT.md): building, deploying, the dev server and the source layout

@@ -19,7 +19,11 @@ export LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export FRAME_SHELL_OPENXR_LOADER="$prefix/lib/libopenxr-shell.so"
 export FRAME_SHELL_LIBRARY="$prefix/lib/libwayvr.so"
 export DISABLE_VULKAN_FDM_INJECTION_LAYER=1
-export WIVRN_AUTOCONNECT=1
+# Settings -> Misc -> Frame Shell -> Start WiVRn automatically
+autostart_file="$HOME/.config/frame-shell/wivrn-autostart"
+if [ ! -e "$autostart_file" ] || [ "$(cat "$autostart_file" 2>/dev/null)" != "0" ]; then
+    export WIVRN_AUTOCONNECT=1
+fi
 # Monado clears the previous projection when WiVRn discards a repeated frame.
 export WIVRN_DISCARD_FRAME=false
 exec "$prefix/bin/frame-shell-client"

@@ -142,6 +142,8 @@
 		"ENABLED": "Enabled",
 		"FEATURES": "Features",
 		"FRAME_SHELL": "Frame Shell",
+		"WIVRN_AUTOSTART": "Start WiVRn automatically",
+		"WIVRN_AUTOSTART_HELP": "Connect to a PC automatically when Frame Shell starts. When off, Frame Shell and WayVR still start normally; open the WiVRn tab and press Connect. The change applies on the next start.",
 		"FOCUS_FOLLOWS_MOUSE_MODE": "Mouse move on trigger touch",
 		"HANDSFREE_POINTER": "Handsfree mode",
 		"HANDSFREE_POINTER_HELP": "Input to use when motion\ncontrollers are unavailable.\nLeft pinch is grab, right is click.",

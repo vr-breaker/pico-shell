@@ -269,6 +269,8 @@ APP_SETTINGS.TUTORIAL,Tutorial,Tooltip for tutorial button in the main screen.
 APP_SETTINGS.GRID_OPACITY,Floor grid opacity,Slider in Settings > Skybox tab. Controls the opacity of the floor grid when skybox is enabled.
 APP_SETTINGS.GRID_OPACITY_HELP,Opacity of the floor grid when the skymap is enabled,"Tooltip for the floor grid opacity slider. ""Skymap"" was previously translated as ""${DEFINITIONS.SKYMAP}""."
 APP_SETTINGS.XWAYLAND_BY_DEFAULT,Run apps in Compatibility mode by default,Checkbox in Settings > Miscellaneous tab. Launches apps in Cage/compatibility mode by default.
+APP_SETTINGS.WIVRN_AUTOSTART,Start WiVRn automatically,Checkbox in Settings > Miscellaneous > Frame Shell. Connects to a PC on startup without affecting Frame Shell or WayVR.
+APP_SETTINGS.WIVRN_AUTOSTART_HELP,Connect to a PC automatically when Frame Shell starts. When off Frame Shell and WayVR still start normally; open the WiVRn tab and press Connect. The change applies on the next start.,Tooltip for the WiVRn autostart checkbox.
 APP_SETTINGS.SAVE,Save,Button label in the controller bindings editor popup. Saves the current bindings configuration.
 APP_SETTINGS.CANCEL,Cancel,Button label in the controller bindings editor popup and in whisper model dialogs. Cancels/dismisses the dialog without saving.
 APPLICATION_LAUNCHER,Application launcher,App launcher configuration popup title - appears as the label for the app launch/options dialog.

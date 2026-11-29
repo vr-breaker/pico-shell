@@ -1,6 +1,6 @@
 use crate::tab::settings::{
 	SettingType, SettingsMountParams, SettingsTab,
-	macros::{options_category, options_checkbox, options_dropdown},
+	macros::{options_category, options_checkbox, options_dropdown, options_wivrn_autostart},
 };
 
 pub struct State {}
@@ -26,6 +26,9 @@ impl State {
 			"@/dashboard/globe.svg",
 		)?;
 		options_checkbox(par.mp, shell, SettingType::CameraBackground)?;
+		if let Some(enabled) = par.wivrn_autostart {
+			options_wivrn_autostart(par.mp, shell, enabled)?;
+		}
 		Ok(State {})
 	}
 }
