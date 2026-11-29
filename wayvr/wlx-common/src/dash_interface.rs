@@ -176,6 +176,35 @@ pub struct HmdStats {
 pub const IPD_MIN_MM: f32 = 62.0;
 pub const IPD_MAX_MM: f32 = 72.0;
 
+/// A background service the Monado tab can manage through systemd (user units).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServiceStatus {
+	/// Stable id used for its translations: `SERVICES.<ID>` and `SERVICES.<ID>_DESC`.
+	pub id: &'static str,
+	pub unit: String,
+	/// systemd's `ActiveState`, for example "active", "inactive" or "failed".
+	pub state: String,
+	pub active: bool,
+	/// The unit is enabled, so it starts with the shell (or the user session).
+	pub enabled: bool,
+	/// The unit file exists.
+	pub installed: bool,
+	/// TCP port the service listens on, or 0 when it has no network endpoint.
+	pub port: u16,
+	/// The headset's LAN address, without the port.
+	pub address: String,
+	/// The last start/stop/autostart error, cleared by a successful command.
+	pub error: Option<String>,
+}
+
+/// A control for a managed service.
+#[derive(Clone, Debug)]
+pub enum ServiceCommand {
+	Start(String),
+	Stop(String),
+	SetAutostart(String, bool),
+}
+
 /// Something the frame shell wants the dashboard to show
 #[derive(Clone, Copy)]
 pub enum ShellRequest {
@@ -285,6 +314,14 @@ pub trait DashInterface<T> {
 	fn connections_state(&mut self, data: &mut T) -> ConnectionsState;
 	/// Post a Wi-Fi or Bluetooth command to the background worker.
 	fn connections_command(&mut self, data: &mut T, command: ConnectionsCommand) -> anyhow::Result<()>;
+	/// The managed background services and their cached systemd state.
+	fn services_list(&mut self, _data: &mut T) -> Vec<ServiceStatus> {
+		Vec::new()
+	}
+	/// Start, stop or enable/disable autostart for a managed service.
+	fn service_command(&mut self, _data: &mut T, _command: ServiceCommand) -> anyhow::Result<()> {
+		Ok(())
+	}
 	fn monado_metrics_set_enabled(&mut self, data: &mut T, enabled: bool) -> bool;
 	fn monado_metrics_dump_session_frames(&mut self, data: &mut T) -> Vec<MonadoDumpSessionFrame>;
 	fn playspace_task(&mut self, data: &mut T, task: DashPlayspaceTask) -> anyhow::Result<()>;

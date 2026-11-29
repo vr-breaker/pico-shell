@@ -489,5 +489,26 @@
 		"BOTH_CONNECTED": "両方のコントローラーが接続されています。",
 		"STOPPED": "ペアリングを停止しました。",
 		"CONNECTION_CLOSED": "ペアリング接続が閉じられました。"
+	},
+	"SERVICES": {
+		"TITLE": "サービス",
+		"HINT": "ヘッドセットのバックグラウンドサービスです。起動・停止、シェルと一緒の自動起動を設定できます。",
+		"REFRESH": "更新",
+		"START": "開始",
+		"STOP": "停止",
+		"AUTOSTART": "自動起動",
+		"AUTOSTART_HELP": "シェル起動時にこのサービスを開始する",
+		"STATE_ACTIVE": "実行中",
+		"STATE_INACTIVE": "停止中",
+		"STATE_FAILED": "失敗",
+		"STATE_ACTIVATING": "起動中",
+		"STATE_DEACTIVATING": "停止処理中",
+		"STATE_RELOADING": "再読み込み中",
+		"STATE_UNKNOWN": "不明",
+		"STATE_NOT_INSTALLED": "未インストール",
+		"BEAT_SABER_SONGS": "Beat Saber の曲",
+		"BEAT_SABER_SONGS_DESC": "カスタム曲とプレイリスト：アップロード、有効/無効の切り替え、ローカルネットワークのブラウザーからプレイリストを切り替えます。",
+		"FLOOR_ESTIMATE": "部屋の床の推定",
+		"FLOOR_ESTIMATE_DESC": "プレイスペース用にルームメッシュから床の高さを推定します。"
 	}
 }

@@ -1,0 +1,1255 @@
+#!/usr/bin/env python3
+"""Beat Saber custom songs and playlists for Frame Shell.
+
+A small web UI and JSON API for the headset's local network:
+
+* lists the songs of every playlist with their Info.dat metadata;
+* streams covers and audio previews in the browser;
+* switches the active playlist by repointing a symlink, so no files are copied;
+* uploads BeatSaver .zip archives, extracts them into a playlist, disables or
+  deletes individual songs.
+
+The active Beat Saber path (`.../SongCore/CustomLevels`) is a symlink to one
+directory under `<CustomLevels>.playlists/`; disabled songs live under
+`<CustomLevels>.disabled/<playlist>/`. Both are siblings of the active path, so
+every move is a rename on the same filesystem.
+
+Only Python's standard library is used, so the service runs on the headset as
+installed.
+"""
+
+import argparse
+import io
+import json
+import os
+import posixpath
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+import zipfile
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, unquote, urlparse
+import wave
+
+MAX_UPLOAD = 256 * 1024 * 1024
+MAX_UNPACKED = 1024 * 1024 * 1024
+DEFAULT_PORT = 8099
+STATE_NAME = ".state.json"
+
+LOCK = threading.RLock()
+DATA_DIR = None
+PLAYLISTS_DIR = None
+DISABLED_DIR = None
+DURATION_CACHE = {}
+
+
+# ---------------------------------------------------------------------------
+# Paths and the active playlist
+
+
+def safe_name(name):
+    """A playlist or song folder name: one path component, no separators."""
+    name = (name or "").strip()
+    name = re.sub(r"[\x00-\x1f/\\]", "_", name)
+    name = name.strip(". ")
+    if not name or name in (".", "..") or len(name) > 120:
+        raise ValueError("invalid name")
+    return name
+
+
+def playlist_path(name):
+    return os.path.join(PLAYLISTS_DIR, name)
+
+
+def disabled_path(name):
+    return os.path.join(DISABLED_DIR, name)
+
+
+def is_active(name):
+    try:
+        return os.path.realpath(DATA_DIR) == os.path.realpath(playlist_path(name))
+    except OSError:
+        return False
+
+
+def read_state():
+    try:
+        with open(os.path.join(PLAYLISTS_DIR, STATE_NAME), encoding="utf-8") as f:
+            state = json.load(f)
+            return state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_state(state):
+    path = os.path.join(PLAYLISTS_DIR, STATE_NAME)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+def unique_path(root, name):
+    """`root/name`, or `root/name (2)`, `root/name (3)` ... when taken."""
+    candidate = os.path.join(root, name)
+    counter = 2
+    while os.path.lexists(candidate):
+        candidate = os.path.join(root, f"{name} ({counter})")
+        counter += 1
+    return candidate
+
+
+def find_data_dir(explicit):
+    if explicit:
+        return os.path.abspath(os.path.expanduser(explicit))
+
+    home = os.path.expanduser("~")
+    candidates = []
+
+    # Quest Beat Saber through Lepton: SongCore's folder is the one the game reads.
+    app_root = os.path.join(home, "Applications", "quest-frame")
+    try:
+        apps = sorted(os.listdir(app_root))
+    except OSError:
+        apps = []
+    for app in apps:
+        if "beatsaber" not in app.lower():
+            continue
+        base = os.path.join(app_root, app, "lepton-data", "external")
+        candidates += [
+            os.path.join(base, "ModData", "com.beatgames.beatsaber", "Mods", "SongCore", "CustomLevels"),
+            os.path.join(base, "ModData", "com.beatgames.beatsaber", "CustomLevels"),
+            os.path.join(base, "Android", "data", "com.beatgames.beatsaber", "files", "CustomLevels"),
+        ]
+
+    # Steam / Proton install.
+    candidates.append(
+        os.path.join(
+            home,
+            ".steam/steam/steamapps/common/Beat Saber/Beat Saber_Data/CustomLevels",
+        )
+    )
+
+    for path in candidates:
+        if os.path.isdir(path) or os.path.islink(path):
+            return path
+
+    # A SongCore folder without songs at first start may not exist yet.
+    for path in candidates:
+        parent = os.path.dirname(path)
+        if os.path.isdir(parent):
+            return path
+
+    return None
+
+
+def ensure_layout():
+    """Adopt an existing real CustomLevels directory and create the symlink layout."""
+    global PLAYLISTS_DIR, DISABLED_DIR
+    PLAYLISTS_DIR = DATA_DIR + ".playlists"
+    DISABLED_DIR = DATA_DIR + ".disabled"
+    os.makedirs(PLAYLISTS_DIR, exist_ok=True)
+    os.makedirs(DISABLED_DIR, exist_ok=True)
+
+    state = read_state()
+    default = safe_name(state.get("active") or "Default")
+
+    if os.path.islink(DATA_DIR):
+        target = os.path.realpath(DATA_DIR)
+        if os.path.dirname(target) != os.path.realpath(PLAYLISTS_DIR):
+            raise RuntimeError(f"{DATA_DIR} is a symlink outside {PLAYLISTS_DIR}")
+        # Recreate the playlist if its directory was removed behind our back.
+        name = os.path.basename(target)
+        os.makedirs(target, exist_ok=True)
+        state["active"] = name
+        write_state(state)
+        return
+
+    destination = playlist_path(default)
+    os.makedirs(destination, exist_ok=True)
+
+    if os.path.isdir(DATA_DIR):
+        if game_running():
+            raise RuntimeError("Close Beat Saber before adopting its CustomLevels directory")
+        # One-time adoption: rename every song into the default playlist. This
+        # is a rename on the same filesystem, so it is instant and loses nothing.
+        for entry in os.listdir(DATA_DIR):
+            source = os.path.join(DATA_DIR, entry)
+            target = unique_path(destination, entry)
+            try:
+                os.rename(source, target)
+            except OSError:
+                shutil.move(source, target)
+        try:
+            os.rmdir(DATA_DIR)
+        except OSError as error:
+            raise RuntimeError(f"could not empty {DATA_DIR}: {error}") from error
+    elif os.path.lexists(DATA_DIR):
+        os.unlink(DATA_DIR)
+
+    os.symlink(destination, DATA_DIR, target_is_directory=True)
+    state["active"] = default
+    write_state(state)
+    print(f"Adopted {DATA_DIR} as playlist {default!r}", flush=True)
+
+
+# ---------------------------------------------------------------------------
+# Playlists
+
+
+def list_playlists():
+    out = []
+    try:
+        names = sorted(os.listdir(PLAYLISTS_DIR))
+    except OSError:
+        return out
+    for name in names:
+        if name.startswith("."):
+            continue
+        path = playlist_path(name)
+        if not os.path.isdir(path):
+            continue
+        out.append(
+            {
+                "name": name,
+                "active": is_active(name),
+                "songs": count_songs(path),
+                "disabled": count_songs(disabled_path(name)),
+            }
+        )
+    return out
+
+
+def count_songs(path):
+    try:
+        entries = os.listdir(path)
+    except OSError:
+        return 0
+    return sum(
+        1
+        for entry in entries
+        if not entry.startswith(".") and find_info(os.path.join(path, entry)) is not None
+    )
+
+
+def create_playlist(name):
+    name = safe_name(name)
+    path = playlist_path(name)
+    if os.path.exists(path):
+        raise ValueError(f"Playlist {name!r} already exists")
+    os.makedirs(path)
+    return name
+
+
+def delete_playlist(name):
+    if is_active(name):
+        raise ValueError("Cannot delete the active playlist")
+    path = playlist_path(name)
+    if not os.path.isdir(path):
+        raise ValueError(f"Playlist {name!r} does not exist")
+    if os.listdir(path):
+        raise ValueError("Playlist is not empty; move or delete its songs first")
+    os.rmdir(path)
+    disabled = disabled_path(name)
+    if os.path.isdir(disabled) and not os.listdir(disabled):
+        os.rmdir(disabled)
+
+
+def switch_playlist(name):
+    if game_running():
+        raise ValueError("Close Beat Saber before switching playlists")
+    source = playlist_path(name)
+    if not os.path.isdir(source):
+        raise ValueError(f"Playlist {name!r} does not exist")
+    tmp = DATA_DIR + ".new"
+    if os.path.lexists(tmp):
+        os.unlink(tmp)
+    os.symlink(source, tmp, target_is_directory=True)
+    os.replace(tmp, DATA_DIR)
+    state = read_state()
+    state["active"] = name
+    write_state(state)
+
+
+# ---------------------------------------------------------------------------
+# Songs
+
+
+def find_info(song_dir):
+    try:
+        entries = os.listdir(song_dir)
+    except OSError:
+        return None
+    for entry in entries:
+        if entry.lower() == "info.dat":
+            path = os.path.join(song_dir, entry)
+            if os.path.isfile(path):
+                return path
+    return None
+
+
+def load_info(song_dir):
+    path = find_info(song_dir)
+    if not path:
+        return None
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _get(info, *keys):
+    for key in keys:
+        value = info.get(key)
+        if value not in (None, ""):
+            return value
+    return None
+
+
+def media_name(info, kind):
+    if kind == "cover":
+        name = _get(info, "_coverImageFilename", "coverImageFilename")
+    else:
+        audio = info.get("audio") or {}
+        name = _get(info, "_songFilename", "songFilename") or audio.get("songFilename")
+    if not isinstance(name, str) or not name:
+        return None
+    name = name.replace("\\", "/")
+    if "/" in name or name in (".", ".."):
+        return None
+    return name
+
+
+def song_meta(song_dir):
+    info = load_info(song_dir)
+    if info is None:
+        return None
+
+    song = info.get("song") or {}
+    audio = info.get("audio") or {}
+
+    title = _get(info, "_songName", "songName") or song.get("title") or os.path.basename(song_dir)
+    artist = _get(info, "_songAuthorName", "songAuthorName") or song.get("author") or ""
+    mapper = _get(info, "_levelAuthorName", "levelAuthorName")
+    if not mapper:
+        mappers = song.get("mappers")
+        if isinstance(mappers, list) and mappers:
+            mapper = ", ".join(str(m) for m in mappers)
+
+    bpm = _get(info, "_beatsPerMinute", "beatsPerMinute") or song.get("bpm") or 0
+    try:
+        bpm = round(float(bpm), 2)
+    except (TypeError, ValueError):
+        bpm = 0
+
+    duration = _get(info, "_songDuration", "songDuration") or audio.get("songDuration")
+    if duration is None:
+        audio_file = media_name(info, "audio")
+        if audio_file:
+            duration = media_duration(os.path.join(song_dir, audio_file))
+    try:
+        duration = round(float(duration), 2) if duration is not None else None
+    except (TypeError, ValueError):
+        duration = None
+
+    preview_start = _get(info, "_previewStartTime", "previewStartTime") or audio.get("previewStartTime") or 0
+    preview_duration = _get(info, "_previewDuration", "previewDuration") or audio.get("previewDuration") or 10
+
+    difficulty_sets = _get(info, "_difficultyBeatmapSets", "difficultyBeatmapSets") or []
+    difficulties = []
+    for beatmap_set in difficulty_sets:
+        if not isinstance(beatmap_set, dict):
+            continue
+        characteristic = _get(beatmap_set, "_beatmapCharacteristicName", "beatmapCharacteristicName") or ""
+        beatmaps = _get(beatmap_set, "_difficultyBeatmaps", "difficultyBeatmaps") or []
+        levels = []
+        for beatmap in beatmaps:
+            if isinstance(beatmap, dict):
+                level = _get(beatmap, "_difficulty", "difficulty")
+                if level:
+                    levels.append(str(level))
+        if levels:
+            difficulties.append({"characteristic": str(characteristic), "difficulties": levels})
+
+    return {
+        "title": str(title),
+        "artist": str(artist),
+        "mapper": str(mapper or ""),
+        "bpm": bpm,
+        "duration": duration,
+        "preview_start": float(preview_start),
+        "preview_duration": float(preview_duration),
+        "cover": media_name(info, "cover") is not None,
+        "audio": media_name(info, "audio") is not None,
+        "difficulties": difficulties,
+    }
+
+
+def media_duration(path):
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    key = (path, stat.st_mtime_ns, stat.st_size)
+    if key in DURATION_CACHE:
+        return DURATION_CACHE[key]
+
+    duration = None
+    lower = path.lower()
+    try:
+        if lower.endswith((".egg", ".ogg", ".oga")):
+            duration = ogg_duration(path)
+        elif lower.endswith(".wav"):
+            with wave.open(path, "rb") as wav:
+                duration = wav.getnframes() / max(1, wav.getframerate())
+    except (OSError, wave.Error, ValueError):
+        duration = None
+
+    if duration is None:
+        duration = ffprobe_duration(path)
+
+    DURATION_CACHE[key] = duration
+    return duration
+
+
+def ogg_duration(path):
+    size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        head = f.read(min(size, 1 << 20))
+        index = head.find(b"\x01vorbis")
+        if index < 0:
+            return None
+        sample_rate = int.from_bytes(head[index + 12 : index + 16], "little")
+        if sample_rate <= 0:
+            return None
+        start = max(0, size - (1 << 20))
+        f.seek(start)
+        tail = f.read()
+        page = tail.rfind(b"OggS")
+        if page < 0:
+            return None
+        granule = int.from_bytes(tail[page + 6 : page + 14], "little", signed=True)
+        if granule <= 0:
+            return None
+        return granule / sample_rate
+
+
+def ffprobe_duration(path):
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path],
+            capture_output=True,
+            text=True,
+            timeout=4,
+        )
+        value = out.stdout.strip()
+        return float(value) if value else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def song_root(playlist, disabled=False):
+    return disabled_path(playlist) if disabled else playlist_path(playlist)
+
+
+def song_dir(playlist, folder, disabled=False):
+    root = song_root(playlist, disabled)
+    if folder != os.path.basename(folder) or folder in ("", ".", ".."):
+        raise ValueError("invalid song folder")
+    path = os.path.join(root, folder)
+    if os.path.commonpath([os.path.abspath(path), os.path.abspath(root)]) != os.path.abspath(root):
+        raise ValueError("invalid song folder")
+    if not os.path.isdir(path):
+        raise ValueError("song not found")
+    return path
+
+
+def list_songs(playlist, disabled=False):
+    root = song_root(playlist, disabled)
+    try:
+        entries = sorted(os.listdir(root))
+    except OSError:
+        return []
+    songs = []
+    for folder in entries:
+        path = os.path.join(root, folder)
+        if folder.startswith(".") or not os.path.isdir(path):
+            continue
+        meta = song_meta(path)
+        if meta is None:
+            continue
+        meta["folder"] = folder
+        meta["playlist"] = playlist
+        meta["enabled"] = not disabled
+        songs.append(meta)
+    return songs
+
+
+def disable_song(playlist, folder):
+    if game_running():
+        raise ValueError("Close Beat Saber before disabling a song")
+    source = song_dir(playlist, folder)
+    target_root = disabled_path(playlist)
+    os.makedirs(target_root, exist_ok=True)
+    target = unique_path(target_root, folder)
+    os.rename(source, target)
+    return os.path.basename(target)
+
+
+def enable_song(playlist, folder):
+    if game_running():
+        raise ValueError("Close Beat Saber before enabling a song")
+    source = song_dir(playlist, folder, disabled=True)
+    target_root = playlist_path(playlist)
+    target = unique_path(target_root, folder)
+    os.rename(source, target)
+    return os.path.basename(target)
+
+
+def delete_song(playlist, folder, disabled=False):
+    path = song_dir(playlist, folder, disabled)
+    shutil.rmtree(path)
+
+
+# ---------------------------------------------------------------------------
+# Uploads
+
+
+def clean_member(name):
+    """Zip member to a relative POSIX path, or None when it must be skipped."""
+    name = name.replace("\\", "/")
+    if not name or name.startswith("/") or "\x00" in name:
+        return None
+    parts = [part for part in name.split("/") if part not in ("", ".")]
+    if not parts or any(part == ".." for part in parts):
+        return None
+    if parts[0] == "__MACOSX" or any(part.startswith(".") for part in parts):
+        return None
+    return "/".join(parts)
+
+
+def import_zip(data, playlist, archive_name):
+    """Extract BeatSaver zips. Returns (imported folder names, skipped warnings)."""
+    destination_root = playlist_path(playlist)
+    imported = []
+    warnings = []
+
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        infos = archive.infolist()
+        total = sum(info.file_size for info in infos)
+        if total > MAX_UNPACKED:
+            raise ValueError("Archive is too large when unpacked")
+
+        members = []
+        for info in infos:
+            if info.is_dir():
+                continue
+            if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                warnings.append(f"skipped symlink {info.filename}")
+                continue
+            name = clean_member(info.filename)
+            if not name:
+                continue
+            members.append((info, name))
+
+        info_members = [name for _, name in members if posixpath.basename(name).lower() == "info.dat"]
+        if not info_members:
+            raise ValueError("No Info.dat in the archive")
+
+        roots = sorted({posixpath.dirname(name) for name in info_members})
+        archive_stem = os.path.basename(archive_name)
+        if archive_stem.lower().endswith(".zip"):
+            archive_stem = archive_stem[:-4]
+        archive_stem = safe_name(archive_stem) if archive_stem else "Song"
+
+        for root in roots:
+            prefix = root + "/" if root else ""
+            files = [(info, name) for info, name in members if name.startswith(prefix)] if prefix else members
+            files = [(info, name[len(prefix) :]) for info, name in files]
+            if not any(posixpath.basename(name).lower() == "info.dat" for _, name in files):
+                continue
+
+            folder_name = (
+                archive_stem
+                if not root
+                else safe_name(posixpath.basename(root))
+            )
+            temp = tempfile.mkdtemp(prefix=".upload-", dir=destination_root)
+            try:
+                for info, name in files:
+                    target = os.path.join(temp, *name.split("/"))
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    with archive.open(info) as src, open(target, "wb") as dst:
+                        shutil.copyfileobj(src, dst, 1 << 20)
+                if find_info(temp) is None:
+                    raise ValueError(f"No Info.dat near {root or folder_name!r}")
+                final = unique_path(destination_root, folder_name)
+                os.rename(temp, final)
+                imported.append(os.path.basename(final))
+            except Exception:
+                shutil.rmtree(temp, ignore_errors=True)
+                raise
+
+    return imported, warnings
+
+
+def parse_multipart(body, content_type):
+    """Raw multipart/form-data fields: [(filename, bytes)]."""
+    match = re.search(r"boundary=([^;]+)", content_type, re.I)
+    if not match:
+        raise ValueError("Missing multipart boundary")
+    boundary = match.group(1).strip().strip('"').encode()
+    delimiter = b"--" + boundary
+    files = []
+    for part in body.split(delimiter)[1:]:
+        if part.startswith(b"--"):
+            break
+        head, sep, payload = part.partition(b"\r\n\r\n")
+        if not sep:
+            continue
+        if payload.endswith(b"\r\n"):
+            payload = payload[:-2]
+        name_match = re.search(rb'filename="([^"]*)"', head)
+        if name_match:
+            files.append((name_match.group(1).decode("utf-8", "replace"), payload))
+    return files
+
+
+# ---------------------------------------------------------------------------
+# Process and network helpers
+
+
+GAME_SKIP_COMMANDS = {
+    "bash", "sh", "dash", "zsh", "fish", "python", "python3", "pgrep", "pkill",
+    "grep", "curl", "wget", "find", "ls", "cat", "less", "vim", "nano", "awk",
+    "sed", "ssh", "systemd", "systemctl", "ps", "tail", "head", "unzip", "zip",
+}
+
+
+def game_running():
+    """Whether Beat Saber itself is running.
+
+    Scans /proc rather than `pgrep -f` so a shell or editor that merely has the
+    game's path on its command line (including this service with --data-dir)
+    does not count as the game.
+    """
+    own = {str(os.getpid()), str(os.getppid())}
+    try:
+        pids = os.listdir("/proc")
+    except OSError:
+        return False
+
+    for pid in pids:
+        if not pid.isdigit() or pid in own:
+            continue
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                command = f.read().replace(b"\0", b" ").decode("utf-8", "replace")
+            with open(f"/proc/{pid}/comm", encoding="utf-8") as f:
+                comm = f.read().strip()
+        except OSError:
+            continue
+        if "beat-saber-songs" in command:
+            continue
+        if comm in GAME_SKIP_COMMANDS or comm.startswith("python"):
+            continue
+        if re.search(r"com\.beatgames\.beatsaber|Beat Saber", command):
+            return True
+    return False
+
+
+def lan_address():
+    try:
+        out = subprocess.run(
+            ["ip", "-o", "-4", "addr", "show", "scope", "global"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "127.0.0.1"
+    fallback = None
+    for line in out.stdout.splitlines():
+        fields = line.split()
+        if len(fields) < 2 or "inet " not in line:
+            continue
+        interface = fields[1]
+        address = line.split("inet ", 1)[1].split()[0].split("/")[0]
+        if address.startswith("169.254."):
+            continue
+        if interface.startswith(("wl", "wlan", "en", "eth")):
+            return address
+        fallback = fallback or address
+    return fallback or "127.0.0.1"
+
+
+# ---------------------------------------------------------------------------
+# HTTP
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "FrameSongs/1.0"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        print(f"{self.address_string()} {fmt % args}", flush=True)
+
+    def send_json(self, value, status=HTTPStatus.OK):
+        data = json.dumps(value, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def error_json(self, message, status=HTTPStatus.BAD_REQUEST):
+        self.send_json({"error": str(message)}, status)
+
+    def read_body(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_UPLOAD:
+            raise ValueError("Request is too large")
+        return self.rfile.read(length) if length else b""
+
+    def read_json(self):
+        body = self.read_body()
+        if not body:
+            return {}
+        value = json.loads(body.decode("utf-8"))
+        if not isinstance(value, dict):
+            raise ValueError("Expected a JSON object")
+        return value
+
+    def query(self):
+        return {key: values[0] for key, values in parse_qs(urlparse(self.path).query).items()}
+
+    def do_GET(self):
+        try:
+            path = urlparse(self.path).path
+            if path == "/":
+                self.send_html()
+            elif path == "/api/health":
+                self.send_json({"ok": True})
+            elif path == "/api/state":
+                with LOCK:
+                    self.send_json(
+                        {
+                            "active": read_state().get("active"),
+                            "playlists": list_playlists(),
+                            "game_running": game_running(),
+                            "address": lan_address(),
+                            "port": self.server.server_address[1],
+                            "data_dir": DATA_DIR,
+                        }
+                    )
+            elif path == "/api/songs":
+                query = self.query()
+                playlist = query.get("playlist") or read_state().get("active")
+                disabled = query.get("disabled") == "1"
+                with LOCK:
+                    self.send_json({"songs": list_songs(playlist, disabled)})
+            elif path in ("/api/song/audio", "/api/song/cover"):
+                self.serve_media(path.endswith("audio"))
+            else:
+                self.error_json("Not found", HTTPStatus.NOT_FOUND)
+        except (ValueError, KeyError) as error:
+            self.error_json(error)
+        except Exception as error:
+            traceback.print_exc()
+            self.error_json(error, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def do_POST(self):
+        try:
+            path = urlparse(self.path).path
+            if path == "/api/playlists":
+                body = self.read_json()
+                with LOCK:
+                    name = create_playlist(body.get("name"))
+                self.send_json({"name": name})
+            elif path == "/api/playlists/switch":
+                body = self.read_json()
+                with LOCK:
+                    switch_playlist(safe_name(body.get("name")))
+                self.send_json({"ok": True})
+            elif path == "/api/songs/disable":
+                body = self.read_json()
+                with LOCK:
+                    folder = disable_song(safe_name(body.get("playlist")), body.get("folder"))
+                self.send_json({"folder": folder})
+            elif path == "/api/songs/enable":
+                body = self.read_json()
+                with LOCK:
+                    folder = enable_song(safe_name(body.get("playlist")), body.get("folder"))
+                self.send_json({"folder": folder})
+            elif path == "/api/upload":
+                self.upload()
+            else:
+                self.error_json("Not found", HTTPStatus.NOT_FOUND)
+        except (ValueError, KeyError) as error:
+            self.error_json(error)
+        except Exception as error:
+            traceback.print_exc()
+            self.error_json(error, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def do_DELETE(self):
+        try:
+            path = urlparse(self.path).path
+            query = self.query()
+            if path == "/api/playlists":
+                with LOCK:
+                    delete_playlist(safe_name(query.get("name")))
+                self.send_json({"ok": True})
+            elif path == "/api/songs":
+                with LOCK:
+                    delete_song(
+                        safe_name(query.get("playlist")),
+                        query.get("folder"),
+                        query.get("disabled") == "1",
+                    )
+                self.send_json({"ok": True})
+            else:
+                self.error_json("Not found", HTTPStatus.NOT_FOUND)
+        except (ValueError, KeyError) as error:
+            self.error_json(error)
+        except Exception as error:
+            traceback.print_exc()
+            self.error_json(error, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def upload(self):
+        query = self.query()
+        playlist = safe_name(query.get("playlist") or read_state().get("active"))
+        if not os.path.isdir(playlist_path(playlist)):
+            raise ValueError(f"Playlist {playlist!r} does not exist")
+        body = self.read_body()
+        files = parse_multipart(body, self.headers.get("Content-Type") or "")
+        if not files:
+            raise ValueError("No files in the upload")
+        imported = []
+        warnings = []
+        for filename, data in files:
+            if not filename.lower().endswith(".zip"):
+                warnings.append(f"skipped {filename}: not a .zip")
+                continue
+            with LOCK:
+                names, skipped = import_zip(data, playlist, filename)
+            imported += names
+            warnings += skipped
+        self.send_json({"imported": imported, "warnings": warnings, "playlist": playlist})
+
+    def serve_media(self, audio):
+        query = self.query()
+        playlist = safe_name(query.get("playlist"))
+        disabled = query.get("disabled") == "1"
+        folder = query.get("folder")
+        with LOCK:
+            path = song_dir(playlist, folder, disabled)
+            info = load_info(path)
+            if info is None:
+                raise ValueError("Song has no Info.dat")
+            name = media_name(info, "audio" if audio else "cover")
+            if not name:
+                raise ValueError("Song has no such media")
+            file_path = os.path.join(path, name)
+            if not os.path.isfile(file_path):
+                raise ValueError("Media file is missing")
+
+        content_type = guess_content_type(file_path)
+        download = f"{os.path.basename(folder)}-{name}"
+        self.send_file(file_path, content_type, download)
+
+    def send_file(self, path, content_type, download=None):
+        size = os.path.getsize(path)
+        start, end = 0, size - 1
+        status = HTTPStatus.OK
+        range_header = self.headers.get("Range")
+        if range_header and range_header.startswith("bytes="):
+            spec = range_header[6:].split(",")[0].strip()
+            first, _, last = spec.partition("-")
+            if first:
+                start = int(first)
+                end = int(last) if last else size - 1
+            elif last:
+                start = max(0, size - int(last))
+            start = max(0, min(start, size - 1))
+            end = max(start, min(end, size - 1))
+            status = HTTPStatus.PARTIAL_CONTENT
+
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        if status == HTTPStatus.PARTIAL_CONTENT:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        if download:
+            self.send_header(
+                "Content-Disposition",
+                f"inline; filename*=UTF-8''{quote(download)}",
+            )
+        self.end_headers()
+        try:
+            with open(path, "rb") as f:
+                f.seek(start)
+                remaining = end - start + 1
+                while remaining > 0:
+                    chunk = f.read(min(1 << 16, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def send_html(self):
+        data = INDEX_HTML.encode("utf-8")
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def guess_content_type(path):
+    lower = path.lower()
+    if lower.endswith((".jpg", ".jpeg")):
+        return "image/jpeg"
+    if lower.endswith(".png"):
+        return "image/png"
+    if lower.endswith((".ogg", ".egg", ".oga")):
+        return "audio/ogg"
+    if lower.endswith(".wav"):
+        return "audio/wav"
+    if lower.endswith(".mp3"):
+        return "audio/mpeg"
+    return "application/octet-stream"
+
+
+INDEX_HTML = r"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beat Saber songs</title>
+<style>
+:root { color-scheme: dark; --bg:#15161a; --panel:#20222a; --line:#323642; --text:#e9eaf0; --dim:#9aa0ad; --accent:#4f8cff; --ok:#7ee787; --bad:#ff7b72; }
+* { box-sizing: border-box; }
+body { margin:0; font:14px/1.45 system-ui,sans-serif; background:var(--bg); color:var(--text); }
+header { position:sticky; top:0; z-index:2; background:#191b21ee; backdrop-filter:blur(8px); border-bottom:1px solid var(--line); padding:12px 20px; }
+h1 { margin:0; font-size:18px; }
+h1 small { color:var(--dim); font-weight:400; margin-left:8px; }
+.bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
+input,select,button { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:6px 10px; }
+button { cursor:pointer; }
+button:hover { border-color:var(--accent); }
+button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+button.danger:hover { border-color:var(--bad); color:var(--bad); }
+button:disabled { opacity:.45; cursor:default; }
+.playlist { white-space:nowrap; }
+.playlist.active { background:var(--accent); border-color:var(--accent); color:#fff; }
+main { padding:16px 20px 120px; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:12px; }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:12px; overflow:hidden; display:flex; flex-direction:column; }
+.card img { width:100%; aspect-ratio:1; object-fit:cover; background:#111; }
+.card .body { padding:10px; display:flex; flex-direction:column; gap:6px; flex:1; }
+.title { font-weight:600; }
+.meta { color:var(--dim); font-size:12px; }
+.chips { display:flex; flex-wrap:wrap; gap:4px; }
+.chip { font-size:11px; border:1px solid var(--line); border-radius:999px; padding:1px 7px; color:var(--dim); }
+.actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:auto; padding-top:6px; }
+.actions button { padding:4px 9px; font-size:12px; }
+#status { color:var(--dim); font-size:12px; }
+#status.error { color:var(--bad); }
+#status.ok { color:var(--ok); }
+.section { margin-top:24px; }
+.section h2 { font-size:15px; margin:0 0 10px; color:var(--dim); font-weight:600; }
+.empty { color:var(--dim); padding:24px; text-align:center; border:1px dashed var(--line); border-radius:12px; }
+#player { position:fixed; left:0; right:0; bottom:0; background:#191b21f2; border-top:1px solid var(--line); padding:10px 20px; display:none; gap:12px; align-items:center; }
+#player audio { flex:1; }
+#player .name { max-width:34%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@media (max-width:600px){ main{padding:12px} header{padding:10px} }
+</style>
+</head>
+<body>
+<header>
+  <h1>Beat Saber songs <small id="where"></small></h1>
+  <div class="bar" id="playlists"></div>
+  <div class="bar">
+    <input id="new-name" placeholder="New playlist name" size="20">
+    <button onclick="createPlaylist()">Create playlist</button>
+    <button class="primary" id="activate-playlist" onclick="activatePlaylist()">Make active</button>
+    <button class="danger" id="delete-playlist" onclick="deletePlaylist()">Delete playlist</button>
+    <span style="flex:1"></span>
+    <input id="upload" type="file" accept=".zip,application/zip" multiple>
+    <button class="primary" onclick="upload()">Upload to <span id="upload-target"></span></button>
+  </div>
+  <div id="status"></div>
+</header>
+<main>
+  <div id="songs" class="grid"></div>
+  <div class="section">
+    <h2>Disabled tracks <span id="disabled-count"></span></h2>
+    <div id="disabled" class="grid"></div>
+  </div>
+</main>
+<div id="player"><span class="name" id="player-name"></span><audio id="audio" controls preload="none"></audio><button onclick="stopPreview()">Close</button></div>
+<script>
+let state = { playlists: [], active: null };
+let selected = null;
+let disabledMode = false;
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtTime = (s) => s ? `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}` : '—';
+
+function setStatus(text, kind) {
+  const el = $('status');
+  el.textContent = text || '';
+  el.className = kind || '';
+}
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  let body = {};
+  try { body = await res.json(); } catch {}
+  if (!res.ok) throw new Error(body.error || res.statusText);
+  return body;
+}
+
+async function loadState() {
+  state = await api('/api/state');
+  if (!state.playlists.some(p => p.name === selected)) {
+    selected = state.active || (state.playlists[0] && state.playlists[0].name) || null;
+  }
+  $('where').textContent = state.address && state.port ? `· ${state.address}:${state.port}` : '';
+  renderPlaylists();
+  renderUploadTarget();
+  if (state.game_running) setStatus('Beat Saber is running: playlists and songs cannot be moved until it is closed.', 'error');
+}
+
+function renderPlaylists() {
+  const el = $('playlists');
+  el.innerHTML = '';
+  for (const p of state.playlists) {
+    const b = document.createElement('button');
+    b.className = 'playlist' + (p.name === selected ? ' active' : '');
+    b.textContent = `${p.active ? '● ' : ''}${p.name} (${p.songs})`;
+    b.onclick = () => { selected = p.name; renderPlaylists(); loadSongs(); renderUploadTarget(); };
+    el.appendChild(b);
+  }
+  const playlist = state.playlists.find(p => p.name === selected);
+  $('activate-playlist').disabled = !playlist || playlist.active;
+  $('delete-playlist').disabled = !playlist || playlist.active || playlist.songs > 0 || playlist.disabled > 0;
+}
+
+function renderUploadTarget() {
+  $('upload-target').textContent = selected || '—';
+}
+
+async function loadSongs() {
+  if (!selected) { $('songs').innerHTML = '<div class="empty">No playlist selected</div>'; $('disabled').innerHTML = ''; return; }
+  const [enabled, disabled] = await Promise.all([
+    api(`/api/songs?playlist=${encodeURIComponent(selected)}`),
+    api(`/api/songs?playlist=${encodeURIComponent(selected)}&disabled=1`),
+  ]);
+  renderSongs(enabled.songs, false);
+  renderSongs(disabled.songs, true);
+  $('disabled-count').textContent = `(${disabled.songs.length})`;
+}
+
+function renderSongs(songs, disabled) {
+  const el = $(disabled ? 'disabled' : 'songs');
+  if (!songs.length) {
+    el.innerHTML = disabled ? '<div class="empty">No disabled tracks</div>' : '<div class="empty">No songs in this playlist</div>';
+    return;
+  }
+  el.innerHTML = '';
+  for (const song of songs) el.appendChild(songCard(song, disabled));
+}
+
+function songCard(song, disabled) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  const q = `playlist=${encodeURIComponent(song.playlist)}&folder=${encodeURIComponent(song.folder)}&disabled=${disabled ? 1 : 0}`;
+  const diff = (song.difficulties || []).flatMap(d => d.difficulties.map(x => `${d.characteristic ? d.characteristic + ' ' : ''}${x}`));
+  card.innerHTML = `
+    ${song.cover ? `<img loading="lazy" src="/api/song/cover?${q}" alt="">` : '<img alt="">'}
+    <div class="body">
+      <div class="title">${esc(song.title)}</div>
+      <div class="meta">${esc(song.artist || 'Unknown artist')}${song.mapper ? ' · mapped by ' + esc(song.mapper) : ''}</div>
+      <div class="meta">${song.bpm ? song.bpm + ' BPM' : ''}${song.bpm && song.duration ? ' · ' : ''}${song.duration ? fmtTime(song.duration) : ''}</div>
+      <div class="chips">${diff.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div>
+      <div class="actions"></div>
+    </div>`;
+  const actions = card.querySelector('.actions');
+  const button = (text, onClick, danger) => {
+    const b = document.createElement('button');
+    b.textContent = text;
+    if (danger) b.className = 'danger';
+    b.onclick = onClick;
+    actions.appendChild(b);
+  };
+  if (song.audio) button('Preview', () => preview({...song, disabled}));
+  button(disabled ? 'Enable' : 'Disable', () => setDisabled(song.playlist, song.folder, !disabled));
+  button('Delete', () => removeSong(song.playlist, song.folder, disabled), true);
+  return card;
+}
+
+async function createPlaylist() {
+  const name = $('new-name').value.trim();
+  if (!name) return;
+  try {
+    const res = await api('/api/playlists', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({name}) });
+    $('new-name').value = '';
+    selected = res.name;
+    setStatus(`Created ${res.name}`, 'ok');
+    await loadState(); renderPlaylists(); renderUploadTarget(); await loadSongs();
+  } catch (e) { setStatus(e.message, 'error'); }
+}
+
+async function deletePlaylist() {
+  if (!selected || !confirm(`Delete the empty playlist ${selected}?`)) return;
+  try {
+    await api(`/api/playlists?name=${encodeURIComponent(selected)}`, { method: 'DELETE' });
+    selected = state.active; setStatus('Playlist deleted', 'ok');
+    await loadState(); renderPlaylists(); await loadSongs();
+  } catch (e) { setStatus(e.message, 'error'); }
+}
+
+async function switchPlaylist(name) {
+  try {
+    await api('/api/playlists/switch', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({name}) });
+    setStatus(`Active playlist: ${name}`, 'ok');
+    await loadState(); renderPlaylists(); await loadSongs();
+  } catch (e) { setStatus(e.message, 'error'); }
+}
+
+function activatePlaylist() {
+  if (selected) switchPlaylist(selected);
+}
+
+async function upload() {
+  const input = $('upload');
+  if (!selected) { setStatus('Select a playlist first', 'error'); return; }
+  if (!input.files.length) { setStatus('Choose a .zip first', 'error'); return; }
+  const form = new FormData();
+  for (const file of input.files) form.append('file', file);
+  setStatus(`Uploading ${input.files.length} file(s) to ${selected}…`);
+  try {
+    const res = await api(`/api/upload?playlist=${encodeURIComponent(selected)}`, { method: 'POST', body: form });
+    input.value = '';
+    setStatus(`Imported ${res.imported.length}: ${res.imported.join(', ')}${res.warnings.length ? ' — ' + res.warnings.join('; ') : ''}`, 'ok');
+    await loadState(); renderPlaylists(); await loadSongs();
+  } catch (e) { setStatus(e.message, 'error'); }
+}
+
+async function setDisabled(playlist, folder, disable) {
+  try {
+    await api(disable ? '/api/songs/disable' : '/api/songs/enable', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({playlist, folder})
+    });
+    setStatus(disable ? `Disabled ${folder}` : `Enabled ${folder}`, 'ok');
+    await loadState(); renderPlaylists(); await loadSongs();
+  } catch (e) { setStatus(e.message, 'error'); }
+}
+
+async function removeSong(playlist, folder, disabled) {
+  if (!confirm(`Permanently delete ${folder}?`)) return;
+  try {
+    await api(`/api/songs?playlist=${encodeURIComponent(playlist)}&folder=${encodeURIComponent(folder)}&disabled=${disabled ? 1 : 0}`, { method: 'DELETE' });
+    setStatus(`Deleted ${folder}`, 'ok');
+    await loadState(); renderPlaylists(); await loadSongs();
+  } catch (e) { setStatus(e.message, 'error'); }
+}
+
+function preview(song) {
+  const q = `playlist=${encodeURIComponent(song.playlist)}&folder=${encodeURIComponent(song.folder)}&disabled=${song.disabled ? 1 : 0}`;
+  const player = $('player');
+  const audio = $('audio');
+  $('player-name').textContent = `${song.title} — ${song.artist}`;
+  player.style.display = 'flex';
+  const start = Number(song.preview_start) || 0;
+  audio.onloadedmetadata = () => { try { audio.currentTime = start; } catch {} };
+  audio.src = `/api/song/audio?${q}`;
+  audio.play().catch(() => {});
+}
+
+function stopPreview() {
+  const audio = $('audio');
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+  $('player').style.display = 'none';
+}
+
+async function boot() {
+  try {
+    await loadState();
+    await loadSongs();
+  } catch (e) { setStatus(e.message, 'error'); }
+  setInterval(async () => {
+    try { await loadState(); } catch {}
+  }, 5000);
+}
+boot();
+</script>
+</body>
+</html>
+"""
+
+
+# ---------------------------------------------------------------------------
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--data-dir", help="Beat Saber CustomLevels directory (auto-detected by default)")
+    parser.add_argument("--bind", default="0.0.0.0", help="address to listen on (default: all interfaces)")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    args = parser.parse_args()
+
+    global DATA_DIR
+    data = find_data_dir(args.data_dir)
+    if not data:
+        print(
+            "Could not find Beat Saber's CustomLevels directory. Use --data-dir.",
+            file=sys.stderr,
+        )
+        return 2
+
+    DATA_DIR = data
+    try:
+        with LOCK:
+            ensure_layout()
+    except Exception as error:
+        print(f"Could not prepare {DATA_DIR}: {error}", file=sys.stderr)
+        return 2
+
+    server = ThreadingHTTPServer((args.bind, args.port), Handler)
+    server.daemon_threads = True
+    address = lan_address()
+    print(
+        f"Beat Saber songs: {DATA_DIR}\n"
+        f"Playing from http://{address}:{args.port}/ (also http://{args.bind}:{args.port}/)",
+        flush=True,
+    )
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

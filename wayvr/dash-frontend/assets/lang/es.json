@@ -489,5 +489,26 @@
 		"BOTH_CONNECTED": "Ambos mandos están conectados.",
 		"STOPPED": "Emparejamiento detenido.",
 		"CONNECTION_CLOSED": "La conexión de emparejamiento se cerró."
+	},
+	"SERVICES": {
+		"TITLE": "Servicios",
+		"HINT": "Servicios en segundo plano del visor. Inícialos detenlos o haz que arranquen con la shell.",
+		"REFRESH": "Actualizar",
+		"START": "Iniciar",
+		"STOP": "Detener",
+		"AUTOSTART": "Inicio automático",
+		"AUTOSTART_HELP": "Iniciar este servicio con la shell",
+		"STATE_ACTIVE": "activo",
+		"STATE_INACTIVE": "inactivo",
+		"STATE_FAILED": "fallido",
+		"STATE_ACTIVATING": "iniciando",
+		"STATE_DEACTIVATING": "deteniendo",
+		"STATE_RELOADING": "recargando",
+		"STATE_UNKNOWN": "desconocido",
+		"STATE_NOT_INSTALLED": "no instalado",
+		"BEAT_SABER_SONGS": "Canciones de Beat Saber",
+		"BEAT_SABER_SONGS_DESC": "Canciones y listas propias: sube pistas actívalas o desactívalas y cambia de lista desde un navegador en la red local.",
+		"FLOOR_ESTIMATE": "Estimación del suelo",
+		"FLOOR_ESTIMATE_DESC": "Estima la altura del suelo a partir de la malla de la habitación para el espacio de juego."
 	}
 }

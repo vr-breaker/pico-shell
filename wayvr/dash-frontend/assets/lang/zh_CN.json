@@ -489,5 +489,26 @@
 		"BOTH_CONNECTED": "两个控制器均已连接。",
 		"STOPPED": "配对已停止。",
 		"CONNECTION_CLOSED": "配对连接已关闭。"
+	},
+	"SERVICES": {
+		"TITLE": "服务",
+		"HINT": "头显上的后台服务。可以启动、停止，或设置为随外壳自动启动。",
+		"REFRESH": "刷新",
+		"START": "启动",
+		"STOP": "停止",
+		"AUTOSTART": "自动启动",
+		"AUTOSTART_HELP": "随外壳启动此服务",
+		"STATE_ACTIVE": "运行中",
+		"STATE_INACTIVE": "已停止",
+		"STATE_FAILED": "失败",
+		"STATE_ACTIVATING": "正在启动",
+		"STATE_DEACTIVATING": "正在停止",
+		"STATE_RELOADING": "正在重载",
+		"STATE_UNKNOWN": "未知",
+		"STATE_NOT_INSTALLED": "未安装",
+		"BEAT_SABER_SONGS": "Beat Saber 歌曲",
+		"BEAT_SABER_SONGS_DESC": "自定义歌曲和播放列表：从局域网浏览器上传、启用或禁用曲目并切换播放列表。",
+		"FLOOR_ESTIMATE": "房间地面估算",
+		"FLOOR_ESTIMATE_DESC": "根据房间网格估算游玩空间的地面高度。"
 	}
 }

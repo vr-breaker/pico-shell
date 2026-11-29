@@ -469,3 +469,22 @@ CONTROLLER_PAIRING.UNPAIR_FAILED,"Could not unpair the controller ({}).","An unb
 CONTROLLER_PAIRING.BOTH_CONNECTED,Both controllers are connected.,"The automatic scan found both controllers."
 CONTROLLER_PAIRING.STOPPED,Pairing stopped.,"The user stopped a pairing or scan."
 CONTROLLER_PAIRING.CONNECTION_CLOSED,The pairing connection closed.,"The driver closed the pairing socket unexpectedly."
+SERVICES,Services,Tab and group box title in the Monado runtime services section.
+SERVICES.HINT,Background services on this headset. Start them stop them or have them start with the shell.,Hint at the top of the services section.
+SERVICES.REFRESH,Refresh,Reload the service list now.
+SERVICES.START,Start,Start the service now.
+SERVICES.STOP,Stop,Stop the service now.
+SERVICES.AUTOSTART,Autostart,Start the service with the shell.
+SERVICES.AUTOSTART_HELP,Start this service with the shell,Tooltip for the autostart checkbox.
+SERVICES.STATE_ACTIVE,active,systemd ActiveState active.
+SERVICES.STATE_INACTIVE,inactive,systemd ActiveState inactive.
+SERVICES.STATE_FAILED,failed,systemd ActiveState failed.
+SERVICES.STATE_ACTIVATING,starting,systemd ActiveState activating.
+SERVICES.STATE_DEACTIVATING,stopping,systemd ActiveState deactivating.
+SERVICES.STATE_RELOADING,reloading,systemd ActiveState reloading.
+SERVICES.STATE_UNKNOWN,unknown,An unrecognised systemd state.
+SERVICES.STATE_NOT_INSTALLED,not installed,The unit file does not exist.
+SERVICES.BEAT_SABER_SONGS,Beat Saber songs,Name of the Beat Saber custom songs web manager service.
+SERVICES.BEAT_SABER_SONGS_DESC,Custom songs and playlists: upload tracks enable or disable them and switch playlists from a browser on the local network.,Description of the Beat Saber songs service.
+SERVICES.FLOOR_ESTIMATE,Room floor estimate,Name of the room floor estimate service.
+SERVICES.FLOOR_ESTIMATE_DESC,Estimates the floor height from the room mesh for the playspace.,Description of the floor estimate service.

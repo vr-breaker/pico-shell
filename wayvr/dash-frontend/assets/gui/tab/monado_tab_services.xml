@@ -1,0 +1,33 @@
+<layout version="2">
+  <include src="@/gui/t_group_box.xml" />
+
+  <!-- name_key, desc_key, unit, state_key, state_color, detail, error, show_error, autostart -->
+  <template name="Cell">
+    <GroupBox>
+      <div flex_direction="row" gap="8" align_items="center" width="100%">
+        <label translation="${name_key}" weight="bold" size="16" />
+        <label translation="${state_key}" size="14" weight="bold" color="${state_color}" />
+        <div flex_grow="1" />
+        <Button id="btn_start" translation="SERVICES.START" width="90" height="32" />
+        <Button id="btn_stop" translation="SERVICES.STOP" width="90" height="32" />
+        <CheckBox id="autostart" translation="SERVICES.AUTOSTART" tooltip="SERVICES.AUTOSTART_HELP" checked="${autostart}" />
+      </div>
+      <label translation="${desc_key}" size="12" width="100%" wrap="1" />
+      <label text="${detail}" size="12" color="secondary" width="100%" wrap="1" />
+      <label text="${error}" size="12" color="#ff7b72" width="100%" wrap="1" display="${show_error}" />
+    </GroupBox>
+  </template>
+
+  <elements>
+    <GroupBox>
+      <GroupBoxTitle src_builtin="@/dashboard/globe.svg" translation="SERVICES" />
+      <label translation="SERVICES.HINT" size="13" width="100%" wrap="1" />
+      <div flex_direction="row" gap="8" align_items="center">
+        <Button id="btn_refresh" translation="SERVICES.REFRESH" width="110" height="32" />
+      </div>
+      <div id="list_parent" flex_direction="column" gap="8" width="100%">
+        <!-- filled at runtime -->
+      </div>
+    </GroupBox>
+  </elements>
+</layout>

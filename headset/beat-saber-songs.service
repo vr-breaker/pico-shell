@@ -1,0 +1,13 @@
+[Unit]
+Description=Frame Shell Beat Saber songs and playlists web manager
+PartOf=frame-shell.service
+After=frame-shell.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/.local/share/frame-shell/bin/beat-saber-songs --port 8099
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=frame-shell.service

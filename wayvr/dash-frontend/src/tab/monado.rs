@@ -22,7 +22,7 @@ use wgui::{
 };
 use wlx_common::{
 	config::GeneralConfig,
-	dash_interface::{self, ConfigChangeKind, MonadoDumpSessionFrame},
+	dash_interface::{self, ConfigChangeKind, MonadoDumpSessionFrame, ServiceCommand, ServiceStatus},
 };
 
 use crate::{
@@ -33,6 +33,7 @@ use crate::{
 #[derive(Clone)]
 enum TabNameEnum {
 	ProcessList,
+	Services,
 	GeneralSettings,
 	DebugTimings,
 }
@@ -41,6 +42,7 @@ impl TabNameEnum {
 	fn from_string(s: &str) -> Option<Self> {
 		match s {
 			"process_list" => Some(TabNameEnum::ProcessList),
+			"services" => Some(TabNameEnum::Services),
 			"general_settings" => Some(TabNameEnum::GeneralSettings),
 			"debug_timings" => Some(TabNameEnum::DebugTimings),
 			_ => None,
@@ -60,6 +62,12 @@ enum Task {
 	ProcessListFocusClient(i64),
 	ProcessListTerminate(i64, bool),
 
+	// `Services` tab
+	ServicesRefresh,
+	ServiceStart(String),
+	ServiceStop(String),
+	ServiceSetAutostart(String, bool),
+
 	// `DebugTimings` tab
 	DebugTimingsRefreshSessionList,
 	DebugTimingsSetSessionId(i64),
@@ -71,6 +79,13 @@ struct SubtabProcessList {
 	id_list_parent: WidgetID,
 	state: ParserState,
 	cells: Vec<parser::ParserData>,
+}
+
+struct SubtabServices {
+	state: ParserState,
+	id_list_parent: WidgetID,
+	cells: Vec<parser::ParserData>,
+	statuses: Vec<ServiceStatus>,
 }
 
 struct SubtabGeneralSettings {
@@ -138,6 +153,7 @@ struct SubtabDebugTimings {
 enum Subtab {
 	Empty,
 	ProcessList(SubtabProcessList),
+	Services(SubtabServices),
 	GeneralSettings(SubtabGeneralSettings),
 	DebugTimings(SubtabDebugTimings),
 }
@@ -178,6 +194,20 @@ impl<T> Tab<T> for TabMonado<T> {
 						process_list.terminate_client(frontend, data, client_id, kill, &self.tasks)?;
 					}
 				}
+				Task::ServicesRefresh => {
+					if let Subtab::Services(services) = &mut self.subtab {
+						services.refresh(frontend, data, &self.tasks)?;
+					}
+				}
+				Task::ServiceStart(id) => {
+					self.service_command(frontend, data, ServiceCommand::Start(id));
+				}
+				Task::ServiceStop(id) => {
+					self.service_command(frontend, data, ServiceCommand::Stop(id));
+				}
+				Task::ServiceSetAutostart(id, enabled) => {
+					self.service_command(frontend, data, ServiceCommand::SetAutostart(id, enabled));
+				}
 				Task::DebugTimingsRefreshSessionList => {
 					if let Subtab::DebugTimings(tab) = &mut self.subtab {
 						tab.refresh_session_list(&mut frontend.layout, &self.tasks)?;
@@ -206,6 +236,10 @@ impl<T> Tab<T> for TabMonado<T> {
 							self.tasks.push(Task::ProcessListRefresh);
 							self.subtab = Subtab::ProcessList(SubtabProcessList::new(self.id_content, frontend)?)
 						}
+						TabNameEnum::Services => {
+							self.subtab = Subtab::Services(SubtabServices::new(self.id_content, frontend, &self.tasks)?);
+							self.tasks.push(Task::ServicesRefresh);
+						}
 						TabNameEnum::GeneralSettings => {
 							self.subtab = Subtab::GeneralSettings(SubtabGeneralSettings::new(
 								self.id_content,
@@ -230,6 +264,14 @@ impl<T> Tab<T> for TabMonado<T> {
 					&& self.ticks.is_multiple_of(500)
 				{
 					self.tasks.push(Task::ProcessListRefresh);
+				}
+			}
+			Subtab::Services(_) => {
+				// systemd state changes slowly; twice a second is plenty
+				if let Subtab::Services(_) = &self.subtab
+					&& self.ticks.is_multiple_of(180)
+				{
+					self.tasks.push(Task::ServicesRefresh);
 				}
 			}
 			Subtab::GeneralSettings(tab) => {
@@ -262,6 +304,14 @@ fn doc_params_tab_process_list(globals: &'_ WguiGlobals) -> ParseDocumentParams<
 	ParseDocumentParams {
 		globals: globals.clone(),
 		path: AssetPathRef::BuiltIn("gui/tab/monado_tab_process_list.xml"),
+		extra: Default::default(),
+	}
+}
+
+fn doc_params_tab_services(globals: &'_ WguiGlobals) -> ParseDocumentParams<'_> {
+	ParseDocumentParams {
+		globals: globals.clone(),
+		path: AssetPathRef::BuiltIn("gui/tab/monado_tab_services.xml"),
 		extra: Default::default(),
 	}
 }
@@ -754,6 +804,129 @@ impl SubtabDebugTimings {
 	}
 }
 
+fn service_state_key(state: &str) -> &'static str {
+	match state {
+		"active" => "SERVICES.STATE_ACTIVE",
+		"inactive" => "SERVICES.STATE_INACTIVE",
+		"failed" => "SERVICES.STATE_FAILED",
+		"activating" => "SERVICES.STATE_ACTIVATING",
+		"deactivating" => "SERVICES.STATE_DEACTIVATING",
+		"reloading" => "SERVICES.STATE_RELOADING",
+		_ => "SERVICES.STATE_UNKNOWN",
+	}
+}
+
+fn service_state_color(status: &ServiceStatus) -> &'static str {
+	if !status.installed {
+		return "#8b8b93";
+	}
+	match status.state.as_str() {
+		"active" => "#7ee787",
+		"failed" => "#ff7b72",
+		"activating" | "deactivating" | "reloading" => "#e3b341",
+		_ => "#b8b8c0",
+	}
+}
+
+/// The unit and, when it has one, the address its web interface is reachable at.
+fn service_detail(status: &ServiceStatus) -> String {
+	if status.port == 0 {
+		status.unit.clone()
+	} else {
+		format!("{}  ·  http://{}:{}", status.unit, status.address, status.port)
+	}
+}
+
+impl SubtabServices {
+	fn new<T>(parent_id: WidgetID, frontend: &mut Frontend<T>, tasks: &Tasks<Task>) -> anyhow::Result<Self> {
+		let state = wgui::parser::parse_from_assets(
+			&doc_params_tab_services(&frontend.globals),
+			&mut frontend.layout,
+			parent_id,
+		)?;
+		let id_list_parent = state.get_widget_id("list_parent")?;
+		let btn_refresh = state.fetch_component_as::<ComponentButton>("btn_refresh")?;
+		tasks.handle_button(&btn_refresh, Task::ServicesRefresh);
+
+		Ok(Self {
+			state,
+			id_list_parent,
+			cells: Vec::new(),
+			statuses: Vec::new(),
+		})
+	}
+
+	fn refresh<T>(&mut self, frontend: &mut Frontend<T>, data: &mut T, tasks: &Tasks<Task>) -> anyhow::Result<()> {
+		let statuses = frontend.interface.services_list(data);
+		if statuses == self.statuses {
+			return Ok(());
+		}
+		self.statuses = statuses;
+
+		frontend.layout.remove_children(self.id_list_parent);
+		self.cells.clear();
+
+		let statuses = self.statuses.clone();
+		for status in &statuses {
+			self.mount_cell(&mut frontend.layout, status, tasks)?;
+		}
+		Ok(())
+	}
+
+	fn mount_cell(&mut self, layout: &mut Layout, status: &ServiceStatus, tasks: &Tasks<Task>) -> anyhow::Result<()> {
+		let id = status.id.to_uppercase();
+		let mut par = TemplateParams::new();
+		par.insert_str("name_key", format!("SERVICES.{id}"));
+		par.insert_str("desc_key", format!("SERVICES.{id}_DESC"));
+		let state_key = if status.installed {
+			service_state_key(&status.state)
+		} else {
+			"SERVICES.STATE_NOT_INSTALLED"
+		};
+		par.insert("state_key", state_key);
+		par.insert("state_color", service_state_color(status));
+		par.insert_str("detail", service_detail(status));
+		par.insert("error", status.error.as_deref().unwrap_or(""));
+		par.insert("show_error", if status.error.is_some() { "flex" } else { "none" });
+		par.insert("autostart", if status.enabled { "1" } else { "0" });
+
+		let globals = layout.state.globals.clone();
+		let cell = self.state.realize_template(
+			&doc_params_tab_services(&globals),
+			"Cell",
+			layout,
+			self.id_list_parent,
+			par,
+		)?;
+
+		let btn_start = cell.fetch_component_as::<ComponentButton>("btn_start")?;
+		let btn_stop = cell.fetch_component_as::<ComponentButton>("btn_stop")?;
+		let autostart = cell.fetch_component_as::<ComponentCheckbox>("autostart")?;
+
+		{
+			let mut common = layout.common();
+			btn_start.set_enabled(&mut common, status.installed && !status.active);
+			btn_stop.set_enabled(&mut common, status.installed && status.active);
+			autostart.set_checked(&mut common, status.enabled);
+		}
+
+		tasks.handle_button(&btn_start, Task::ServiceStart(status.id.to_owned()));
+		tasks.handle_button(&btn_stop, Task::ServiceStop(status.id.to_owned()));
+
+		let service_id = status.id.to_owned();
+		autostart.on_toggle({
+			let tasks = tasks.clone();
+			Box::new(move |_common, event| {
+				tasks.push(Task::ServiceSetAutostart(service_id.clone(), event.checked));
+				Ok(())
+			})
+		});
+
+		self.cells.push(cell);
+		Ok(())
+	}
+}
+
 impl SubtabProcessList {
 	fn new<T>(parent_id: WidgetID, frontend: &mut Frontend<T>) -> anyhow::Result<Self> {
 		let state = wgui::parser::parse_from_assets(
@@ -921,5 +1094,16 @@ impl<T> TabMonado<T> {
 					"IPD: {e}"
 				))));
 		}
+	}
+
+	fn service_command(&mut self, frontend: &mut Frontend<T>, data: &mut T, command: ServiceCommand) {
+		if let Err(e) = frontend.interface.service_command(data, command) {
+			frontend
+				.tasks
+				.push(FrontendTask::PushToast(Translation::from_raw_text_string(format!(
+					"Service: {e}"
+				))));
+		}
+		self.tasks.push(Task::ServicesRefresh);
 	}
 }

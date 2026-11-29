@@ -492,5 +492,26 @@
 		"BOTH_CONNECTED": "Both controllers are connected.",
 		"STOPPED": "Pairing stopped.",
 		"CONNECTION_CLOSED": "The pairing connection closed."
+	},
+	"SERVICES": {
+		"TITLE": "Services",
+		"HINT": "Background services on this headset. Start them stop them or have them start with the shell.",
+		"REFRESH": "Refresh",
+		"START": "Start",
+		"STOP": "Stop",
+		"AUTOSTART": "Autostart",
+		"AUTOSTART_HELP": "Start this service with the shell",
+		"STATE_ACTIVE": "active",
+		"STATE_INACTIVE": "inactive",
+		"STATE_FAILED": "failed",
+		"STATE_ACTIVATING": "starting",
+		"STATE_DEACTIVATING": "stopping",
+		"STATE_RELOADING": "reloading",
+		"STATE_UNKNOWN": "unknown",
+		"STATE_NOT_INSTALLED": "not installed",
+		"BEAT_SABER_SONGS": "Beat Saber songs",
+		"BEAT_SABER_SONGS_DESC": "Custom songs and playlists: upload tracks enable or disable them and switch playlists from a browser on the local network.",
+		"FLOOR_ESTIMATE": "Room floor estimate",
+		"FLOOR_ESTIMATE_DESC": "Estimates the floor height from the room mesh for the playspace."
 	}
 }

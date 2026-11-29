@@ -489,5 +489,26 @@
 		"BOTH_CONNECTED": "Beide Controller sind verbunden.",
 		"STOPPED": "Kopplung gestoppt.",
 		"CONNECTION_CLOSED": "Die Kopplungsverbindung wurde geschlossen."
+	},
+	"SERVICES": {
+		"TITLE": "Dienste",
+		"HINT": "Hintergrunddienste auf diesem Headset. Starten stoppen oder mit der Shell automatisch starten lassen.",
+		"REFRESH": "Aktualisieren",
+		"START": "Starten",
+		"STOP": "Stoppen",
+		"AUTOSTART": "Autostart",
+		"AUTOSTART_HELP": "Diesen Dienst mit der Shell starten",
+		"STATE_ACTIVE": "aktiv",
+		"STATE_INACTIVE": "inaktiv",
+		"STATE_FAILED": "fehlgeschlagen",
+		"STATE_ACTIVATING": "startet",
+		"STATE_DEACTIVATING": "stoppt",
+		"STATE_RELOADING": "lädt neu",
+		"STATE_UNKNOWN": "unbekannt",
+		"STATE_NOT_INSTALLED": "nicht installiert",
+		"BEAT_SABER_SONGS": "Beat-Saber-Songs",
+		"BEAT_SABER_SONGS_DESC": "Eigene Songs und Playlists: Tracks hochladen ein- oder ausschalten und Playlists im Browser im lokalen Netz wechseln.",
+		"FLOOR_ESTIMATE": "Raumboden-Schätzung",
+		"FLOOR_ESTIMATE_DESC": "Schätzt die Bodenhöhe aus dem Raumgitter für den Spielbereich."
 	}
 }

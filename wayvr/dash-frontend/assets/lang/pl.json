@@ -489,5 +489,26 @@
 		"BOTH_CONNECTED": "Oba kontrolery są połączone.",
 		"STOPPED": "Parowanie zatrzymane.",
 		"CONNECTION_CLOSED": "Połączenie parowania zostało zamknięte."
+	},
+	"SERVICES": {
+		"TITLE": "Usługi",
+		"HINT": "Usługi w tle na headsecie. Uruchamiaj zatrzymuj lub włączaj autostart razem z powłoką.",
+		"REFRESH": "Odśwież",
+		"START": "Uruchom",
+		"STOP": "Zatrzymaj",
+		"AUTOSTART": "Autostart",
+		"AUTOSTART_HELP": "Uruchamiaj tę usługę razem z powłoką",
+		"STATE_ACTIVE": "aktywna",
+		"STATE_INACTIVE": "nieaktywna",
+		"STATE_FAILED": "błąd",
+		"STATE_ACTIVATING": "uruchamianie",
+		"STATE_DEACTIVATING": "zatrzymywanie",
+		"STATE_RELOADING": "przeładowywanie",
+		"STATE_UNKNOWN": "nieznany",
+		"STATE_NOT_INSTALLED": "niezainstalowana",
+		"BEAT_SABER_SONGS": "Utwory Beat Saber",
+		"BEAT_SABER_SONGS_DESC": "Własne utwory i playlisty: przesyłanie włączanie lub wyłączanie utworów i przełączanie playlist w przeglądarce w sieci lokalnej.",
+		"FLOOR_ESTIMATE": "Szacowanie podłogi",
+		"FLOOR_ESTIMATE_DESC": "Szacuje wysokość podłogi z siatki pomieszczenia dla przestrzeni gry."
 	}
 }

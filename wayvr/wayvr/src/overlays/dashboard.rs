@@ -849,6 +849,18 @@ impl DashInterface<AppState> for DashInterfaceLive {
         crate::backend::network::command(command)
     }
 
+    fn services_list(&mut self, _app: &mut AppState) -> Vec<dash_interface::ServiceStatus> {
+        crate::backend::services::state()
+    }
+
+    fn service_command(
+        &mut self,
+        _app: &mut AppState,
+        command: dash_interface::ServiceCommand,
+    ) -> anyhow::Result<()> {
+        crate::backend::services::command(command)
+    }
+
     #[cfg(feature = "openxr")]
     fn monado_metrics_set_enabled(&mut self, app: &mut AppState, enabled: bool) -> bool {
         #[cfg(feature = "feat-monado-metrics")]

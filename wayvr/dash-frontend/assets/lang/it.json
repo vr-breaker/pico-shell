@@ -489,5 +489,26 @@
 		"BOTH_CONNECTED": "Entrambi i controller sono connessi.",
 		"STOPPED": "Associazione interrotta.",
 		"CONNECTION_CLOSED": "La connessione di associazione è stata chiusa."
+	},
+	"SERVICES": {
+		"TITLE": "Servizi",
+		"HINT": "Servizi in background del visore. Avviali arrestali o falli partire con la shell.",
+		"REFRESH": "Aggiorna",
+		"START": "Avvia",
+		"STOP": "Arresta",
+		"AUTOSTART": "Avvio automatico",
+		"AUTOSTART_HELP": "Avvia questo servizio con la shell",
+		"STATE_ACTIVE": "attivo",
+		"STATE_INACTIVE": "inattivo",
+		"STATE_FAILED": "non riuscito",
+		"STATE_ACTIVATING": "avvio",
+		"STATE_DEACTIVATING": "arresto",
+		"STATE_RELOADING": "ricarica",
+		"STATE_UNKNOWN": "sconosciuto",
+		"STATE_NOT_INSTALLED": "non installato",
+		"BEAT_SABER_SONGS": "Brani di Beat Saber",
+		"BEAT_SABER_SONGS_DESC": "Brani e playlist personalizzati: carica attiva o disattiva le tracce e cambia playlist da un browser sulla rete locale.",
+		"FLOOR_ESTIMATE": "Stima del pavimento",
+		"FLOOR_ESTIMATE_DESC": "Stima l'altezza del pavimento dalla mesh della stanza per lo spazio di gioco."
 	}
 }
