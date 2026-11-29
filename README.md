@@ -66,6 +66,12 @@ services.frame-shell = {
 This runs the WiVRn server with the shell's host services (monitor capture, input, notifications) as a user
 service, and opens its port. The headset finds PCs over mDNS, the first connection is paired with a PIN, as in WiVRn.
 
+If the headset lists the PC as **Incompatible** (some builds label it "unsupported version"), the PC is running
+upstream WiVRn instead of Frame Shell. The shell's client and server share a forked wire protocol, so both sides
+must come from this repository: quit the WiVRn dashboard, start **Frame Shell**, and check that the PC's mDNS
+record says `version=...` from a Frame Shell release. The dashboard's status page shows the connected headset as
+`Monado: PICO 4`.
+
 ### PC input access
 
 Input forwarding is enabled by default. Frame Shell's udev rule grants `/dev/uinput` access to the active
