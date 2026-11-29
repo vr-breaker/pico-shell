@@ -215,7 +215,7 @@ void add_battery_bar(scene & scene, entt::entity controller, bool right, control
 
 	node.parent = controller;
 	// Flush with the bottom bevel, on the power button's cover.
-	node.position = glm::vec3(0.00814f * sx, -0.02140f, 0.07150f) + normal * 0.0015f;
+	node.position = glm::vec3(0.00814f * sx, -0.02080f, 0.07060f) + normal * 0.0015f;
 	node.orientation = glm::quat_cast(glm::mat3(long_axis, up_axis, normal));
 	node.scale = glm::vec3(0.0140f, 0.0026f, 0.0006f);
 	node.visible = false;

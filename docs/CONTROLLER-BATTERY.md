@@ -40,11 +40,13 @@ as 0/20/40/60/80/100 %.
   controller model's root node. The transform places it on the bevel next to
   the power button: the long axis across the handle, the normal
   `(±0.009, 0.727, 0.686)` (the button face is the +Y side, mirrored per hand),
-  the centre at the button's cover (71.5 mm down the handle), and the bar
+  the centre at the button's cover (70.6 mm down the handle), and the bar
   14.0 × 2.6 × 0.6 mm. It sits 1.5 mm proud of the bevel and is **curved**
-  in its own mesh (20 segments, the ends pulled 1.1 units ≈ 0.66 mm toward
-  the handle) so it follows the cylindrical shell instead of floating at the
-  ends; the first attempt was mirrored in X and inside the surface, which put
+  in its own mesh (20 segments, the ends pulled 5 units ≈ 3 mm toward the
+  handle) so it follows the cylindrical shell instead of floating at the
+  ends. The GLB's primitives now reference their materials (`bg` dark,
+  `fill` green); before that they both fell back to the white default, which
+  hid the shape; the first attempt was mirrored in X and inside the surface, which put
   it near the tracking ring. The fill mesh is cloned per hand
   (the glTF cache shares meshes) and gets its own material, whose host-visible
   uniform buffer is rewritten when the level changes, setting both the base
