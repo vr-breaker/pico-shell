@@ -214,8 +214,8 @@ void add_battery_bar(scene & scene, entt::entity controller, bool right, control
 	glm::vec3 up_axis = glm::cross(normal, long_axis);
 
 	node.parent = controller;
-	// 2.5 mm proud of the bevel, just above the power button.
-	node.position = glm::vec3(0.00814f * sx, -0.01940f, 0.06644f) + normal * 0.0025f;
+	// Proud of the bevel, just above the power button's cover.
+	node.position = glm::vec3(0.00814f * sx, -0.01940f, 0.06894f) + normal * 0.0030f;
 	node.orientation = glm::quat_cast(glm::mat3(long_axis, up_axis, normal));
 	node.scale = glm::vec3(0.0140f, 0.0026f, 0.0006f);
 	node.visible = false;
