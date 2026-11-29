@@ -127,7 +127,11 @@ The web page (`http://<headset-ip>:8099/`) has:
 - an upload control that accepts one or more `.zip` files; flat BeatSaver zips
   become one folder named after the archive, nested/multi-song zips keep their
   top-level folder, and path traversal, symlink entries and `__MACOSX` are
-  rejected (256 MB per request, 1 GB unpacked);
+  rejected (256 MB per request, 1 GB unpacked). A large selection is sent in
+  batches of at most 8 archives or 64 MiB and the results are combined, so a
+  50-song selection does not approach the request limit and never shows a
+  browser `NetworkError`. If a request is still over the limit, the server
+  drains it and returns the JSON error instead of resetting the connection;
 - while Beat Saber is running, uploads are extracted into the staging queue
   instead of being rejected. They appear in a **Pending (will be moved after
   Beat Saber closes)** section with that badge, plus **Preview** and **Cancel
@@ -217,6 +221,10 @@ systemctl --user daemon-reload
   game closed migrated leftovers, and a renamed zip (same Info.dat metadata)
   was rejected by the metadata check while a different zip with the same
   BeatSaver key prefix was rejected by the key check.
+- A 50-song selection (`373,869,433` bytes in `~/Загрузки/beatsabertracks/Best`)
+  uploaded to the `Best` playlist through the page as 8 requests and installed
+  all 50; every `/api/upload` returned 200 and the page reported `Installed 50
+  songs` without a `NetworkError`. The server log showed the 8 POSTs.
 - The services backend reports `Beat Saber songs` active at
   `http://10.247.207.128:8099` and `Room floor estimate` active with no
   address (both units were verified with `systemctl --user show`); Start, Stop

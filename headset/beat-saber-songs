@@ -989,7 +989,19 @@ class Handler(BaseHTTPRequestHandler):
     def read_body(self):
         length = int(self.headers.get("Content-Length") or 0)
         if length > MAX_UPLOAD:
-            raise ValueError("Request is too large")
+            # Drain the announced body before answering. Closing the socket with
+            # unread data makes browsers report a NetworkError instead of the
+            # JSON error; the UI uploads in batches so this is only a fallback.
+            remaining = length
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 1 << 20))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+            self.close_connection = True
+            raise ValueError(
+                f"Request is too large ({length // (1024 * 1024)} MB); upload fewer files at once"
+            )
         return self.rfile.read(length) if length else b""
 
     def read_json(self):
@@ -1357,6 +1369,11 @@ async function api(path, options) {
 }
 
 const GAME_WARNING = 'Beat Saber is running: uploads are queued; switching, disabling and deleting wait until it closes.';
+// Keep each request well below the server's 256 MB body limit; a large
+// selection is sent as several batches and the results are combined.
+const UPLOAD_BATCH_FILES = 8;
+const UPLOAD_BATCH_BYTES = 64 * 1024 * 1024;
+let uploading = false;
 
 async function loadState() {
   const before = JSON.stringify([state.playlists, state.game_running]);
@@ -1369,12 +1386,14 @@ async function loadState() {
   $('where').textContent = state.address && state.port ? `· ${state.address}:${state.port}` : '';
   renderPlaylists();
   renderUploadTarget();
-  if (state.game_running) {
-    if (Date.now() > statusHoldUntil) setStatus(GAME_WARNING, 'error');
-  } else if (stagedBefore > 0 && !state.staged_total && Date.now() > statusHoldUntil) {
-    setStatus('Queued uploads are now installed.', 'ok');
-  } else if ($('status').textContent === GAME_WARNING) {
-    setStatus('', '');
+  if (!uploading) {
+    if (state.game_running) {
+      if (Date.now() > statusHoldUntil) setStatus(GAME_WARNING, 'error');
+    } else if (stagedBefore > 0 && !state.staged_total && Date.now() > statusHoldUntil) {
+      setStatus('Queued uploads are now installed.', 'ok');
+    } else if ($('status').textContent === GAME_WARNING) {
+      setStatus('', '');
+    }
   }
   return changed;
 }
@@ -1509,26 +1528,71 @@ function activatePlaylist() {
 
 async function upload() {
   const input = $('upload');
+  if (uploading) { setStatus('An upload is already in progress', 'error'); return; }
   if (!selected) { setStatus('Select a playlist first', 'error'); return; }
-  if (!input.files.length) { setStatus('Choose a .zip first', 'error'); return; }
-  const form = new FormData();
-  for (const file of input.files) form.append('file', file);
-  setStatus(`Uploading ${input.files.length} file(s) to ${selected}…`);
-  try {
-    const res = await api(`/api/upload?playlist=${encodeURIComponent(selected)}`, { method: 'POST', body: form });
-    input.value = '';
-    const messages = [];
-    if (res.imported.length) messages.push(`Installed ${res.imported.length}: ${res.imported.join(', ')}`);
-    if (res.queued.length) messages.push(`Queued ${res.queued.length} (moved after Beat Saber closes): ${res.queued.join(', ')}`);
-    if (res.duplicates.length) {
-      const dupes = res.duplicates.map(d => `${d.folder} (${d.status === 'queued' ? 'already queued' : 'already installed'})`);
-      messages.push(`Skipped duplicates: ${dupes.join(', ')}`);
+  const target = selected;
+  const files = Array.from(input.files);
+  if (!files.length) { setStatus('Choose a .zip first', 'error'); return; }
+
+  const batches = [];
+  let batch = [];
+  let bytes = 0;
+  for (const file of files) {
+    if (batch.length && (batch.length >= UPLOAD_BATCH_FILES || bytes + file.size > UPLOAD_BATCH_BYTES)) {
+      batches.push(batch);
+      batch = [];
+      bytes = 0;
     }
-    if (res.warnings.length) messages.push(res.warnings.join('; '));
-    if (!messages.length) messages.push('Nothing imported');
-    setStatus(messages.join(' · '), res.duplicates.length || res.warnings.length ? 'error' : 'ok', 15000);
-    await loadState(); renderPlaylists(); await loadSongs();
-  } catch (e) { setStatus(e.message, 'error'); }
+    batch.push(file);
+    bytes += file.size;
+  }
+  if (batch.length) batches.push(batch);
+
+  const result = { imported: [], queued: [], duplicates: [], warnings: [] };
+  uploading = true;
+  try {
+    for (let i = 0; i < batches.length; i++) {
+      const part = batches[i];
+      setStatus(`Uploading ${files.length} file(s) to ${target}: batch ${i + 1}/${batches.length} (${part.length} file(s))…`);
+      const form = new FormData();
+      for (const file of part) form.append('file', file);
+      try {
+        const res = await api(`/api/upload?playlist=${encodeURIComponent(target)}`, { method: 'POST', body: form });
+        result.imported.push(...res.imported);
+        result.queued.push(...res.queued);
+        result.duplicates.push(...res.duplicates);
+        result.warnings.push(...res.warnings);
+      } catch (e) {
+        // Keep uploading the other batches; list this one so the user can retry it.
+        result.warnings.push(`Batch ${i + 1} (${part.map(file => file.name).join(', ')}): ${e.message}`);
+      }
+    }
+  } finally {
+    uploading = false;
+  }
+  input.value = '';
+
+  const messages = [];
+  if (result.imported.length) {
+    messages.push(result.imported.length > 10
+      ? `Installed ${result.imported.length} songs`
+      : `Installed ${result.imported.length}: ${result.imported.join(', ')}`);
+  }
+  if (result.queued.length) {
+    messages.push(result.queued.length > 10
+      ? `Queued ${result.queued.length} (moved after Beat Saber closes)`
+      : `Queued ${result.queued.length} (moved after Beat Saber closes): ${result.queued.join(', ')}`);
+  }
+  if (result.duplicates.length) {
+    const dupes = result.duplicates.map(d => `${d.folder} (${d.status === 'queued' ? 'already queued' : 'already installed'})`);
+    messages.push(result.duplicates.length > 10
+      ? `Skipped ${result.duplicates.length} duplicates`
+      : `Skipped duplicates: ${dupes.join(', ')}`);
+  }
+  if (result.warnings.length) messages.push(result.warnings.join('; '));
+  if (!messages.length) messages.push('Nothing imported');
+  setStatus(messages.join(' · '), result.duplicates.length || result.warnings.length ? 'error' : 'ok', 15000);
+  await loadState(); renderPlaylists(); await loadSongs();
 }
 
 async function setDisabled(playlist, folder, disable) {
