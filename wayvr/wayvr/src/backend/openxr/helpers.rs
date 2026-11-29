@@ -23,6 +23,8 @@ use crate::state::AppState;
 pub(super) struct ExtraExts {
     pub mndx_composition_layer_alpha_blend_system_ui: bool,
     pub ext_eye_gaze_interaction: bool,
+    /// XR_FB_display_refresh_rate: the Monado tab's refresh rate selector.
+    pub fb_display_refresh_rate: bool,
 }
 
 pub(super) fn init_xr() -> Result<(xr::Instance, xr::SystemId, ExtraExts), anyhow::Error> {
@@ -86,6 +88,13 @@ pub(super) fn init_xr() -> Result<(xr::Instance, xr::SystemId, ExtraExts), anyho
         enabled_extensions.khr_composition_layer_color_scale_bias = true;
     } else {
         log::warn!("Missing XR_KHR_composition_layer_color_scale_bias extension.");
+    }
+
+    if available_extensions.fb_display_refresh_rate {
+        enabled_extensions.fb_display_refresh_rate = true;
+        extra_exts.fb_display_refresh_rate = true;
+    } else {
+        log::warn!("Missing XR_FB_display_refresh_rate extension.");
     }
 
     let xr_extension = b"XR_MNDX_composition_layer_alpha_blend_system_ui\0".to_vec();

@@ -164,6 +164,35 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
         extra_exts,
     };
 
+    // The panel's refresh rates, for the Monado tab. A saved choice is applied
+    // again at every start, so it survives a reboot or a shell restart.
+    if xr_state.extra_exts.fb_display_refresh_rate {
+        let supported = xr_state
+            .session
+            .enumerate_display_refresh_rates()
+            .unwrap_or_default();
+        let current = xr_state.session.get_display_refresh_rate().ok();
+        app.display_refresh.available = !supported.is_empty();
+        app.display_refresh.supported = supported;
+        app.display_refresh.current = current;
+        log::info!(
+            "Display refresh rates: {:?} current {:?}",
+            app.display_refresh.supported,
+            app.display_refresh.current
+        );
+
+        let saved = app.session.config.display_refresh_rate_hz;
+        if let Some(saved) = saved
+            && app
+                .display_refresh
+                .supported
+                .iter()
+                .any(|rate| (rate - saved).abs() < 0.5)
+        {
+            app.display_refresh.pending = Some(saved);
+        }
+    }
+
     let mut skybox: Option<Skybox> = None;
 
     let pointer_lines = [
@@ -677,6 +706,22 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
                 }
                 #[cfg(feature = "openvr")]
                 TaskType::OpenVR(_) => {}
+            }
+        }
+
+        // A refresh rate picked in the Monado tab: the runtime re-creates its
+        // display surface on the next present, the compositor keeps running.
+        if app.display_refresh.available
+            && let Some(rate) = app.display_refresh.pending.take()
+        {
+            match xr_state.session.request_display_refresh_rate(rate) {
+                Ok(()) => {
+                    app.display_refresh.current = Some(rate);
+                    log::info!("Requested a display refresh rate of {rate:.2} Hz");
+                }
+                Err(error) => {
+                    log::warn!("Cannot set the display refresh rate to {rate:.2} Hz: {error:?}");
+                }
             }
         }
 

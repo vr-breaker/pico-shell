@@ -412,6 +412,11 @@ pub struct GeneralConfig {
 
 	pub language: Option<locale::Language>, // auto-detected at runtime if unset
 
+	/// The panel refresh rate to apply, in Hz. `None` keeps the runtime's
+	/// current rate; the Monado tab sets it through XR_FB_display_refresh_rate.
+	#[serde(default)]
+	pub display_refresh_rate_hz: Option<f32>,
+
 	/// Screenshot / recording options. The shell forwards these to the WiVRn
 	/// client, which owns the GPU capture path and the hardware encoder.
 	#[serde(default)]

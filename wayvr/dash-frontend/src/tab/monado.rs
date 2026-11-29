@@ -3,17 +3,19 @@ use std::{collections::HashMap, marker::PhantomData, rc::Rc};
 use wgui::{
 	assets::AssetPathRef,
 	components::{
+		ComponentTrait,
 		bar_graph::{ComponentBarGraph, ValueCell},
 		button::ComponentButton,
 		checkbox::ComponentCheckbox,
 		color_selector::{ColorSelectorChangedCallback, ComponentColorSelector},
+		radio_group::ComponentRadioGroup,
 		slider::{ComponentSlider, SliderValueChangedCallback},
 		tabs::ComponentTabs,
 	},
 	drawing::Color,
 	globals::WguiGlobals,
 	i18n::Translation,
-	layout::{Layout, WidgetID},
+	layout::{Layout, WidgetID, WidgetPair},
 	parser::{self, Fetchable, ParseDocumentParams, ParserState, TemplateParams},
 	task::Tasks,
 	widget::label::WidgetLabel,
@@ -49,6 +51,7 @@ impl TabNameEnum {
 #[derive(Clone)]
 enum Task {
 	SetBrightness(f32),
+	SetDisplayRefreshRate(f32),
 	SetIpd(f32),
 	SetTab(TabNameEnum),
 
@@ -73,6 +76,10 @@ struct SubtabProcessList {
 struct SubtabGeneralSettings {
 	#[allow(dead_code)]
 	state: ParserState,
+
+	/// None when the runtime has no XR_FB_display_refresh_rate.
+	radio_refresh_rate: Option<Rc<ComponentRadioGroup>>,
+	label_refresh_rate: Option<WidgetPair>,
 
 	slider_keying_curve: Rc<ComponentSlider>,
 	slider_keying_despill: Rc<ComponentSlider>,
@@ -190,6 +197,7 @@ impl<T> Tab<T> for TabMonado<T> {
 					}
 				}
 				Task::SetBrightness(brightness) => self.set_brightness(frontend, data, brightness),
+				Task::SetDisplayRefreshRate(rate) => self.set_display_refresh_rate(frontend, data, rate),
 				Task::SetIpd(mm) => self.set_ipd(frontend, data, mm),
 				Task::SetTab(tab) => {
 					frontend.layout.remove_children(self.id_content);
@@ -225,9 +233,10 @@ impl<T> Tab<T> for TabMonado<T> {
 				}
 			}
 			Subtab::GeneralSettings(tab) => {
-				// Every third of a second or so, follow the lenses.
+				// Every third of a second or so, follow the lenses and the panel.
 				if self.ticks.is_multiple_of(30) {
 					tab.update_ipd(frontend, data)?;
+					tab.update_refresh_rate(frontend, data)?;
 				}
 			}
 			Subtab::DebugTimings(timings) => {
@@ -289,7 +298,7 @@ impl SubtabGeneralSettings {
 		data: &mut T,
 		tasks: &Tasks<Task>,
 	) -> anyhow::Result<Self> {
-		let state = wgui::parser::parse_from_assets(
+		let mut state = wgui::parser::parse_from_assets(
 			&doc_params_tab_general_settings(&frontend.globals),
 			&mut frontend.layout,
 			parent_id,
@@ -317,6 +326,54 @@ impl SubtabGeneralSettings {
 			let tasks = tasks.clone();
 			Box::new(move |_common, e| tasks.push(Task::SetIpd(e.value)))
 		});
+
+		// The panel's refresh rates. The runtime reports them, so a device with
+		// other modes gets those without a shell change; without the extension
+		// the row disappears.
+		let radio_refresh_rate = state.fetch_component_as::<ComponentRadioGroup>("radio_refresh_rate")?;
+		// Components are not in the plain widget ID table; ask the component.
+		let id_radio = radio_refresh_rate.base().get_id();
+		let rates = frontend.interface.display_refresh_rates(data);
+		let (radio_refresh_rate, label_refresh_rate) = if rates.is_empty() {
+			for id in [
+				"label_refresh_rate_title",
+				"label_refresh_rate",
+				"label_refresh_rate_hint",
+			] {
+				if let Ok(id) = state.get_widget_id(id) {
+					frontend.layout.remove_widget(id);
+				}
+			}
+			frontend.layout.remove_widget(id_radio);
+			(None, None)
+		} else {
+			let globals = frontend.globals.clone();
+			let doc_params = doc_params_tab_general_settings(&globals);
+			for rate in &rates {
+				let mut params = TemplateParams::new();
+				params.insert_str("text", format!("{rate:.0} Hz"));
+				params.insert_str("value", format!("{rate}"));
+				state.instantiate_template(&doc_params, "RefreshRateOption", &mut frontend.layout, id_radio, params)?;
+			}
+
+			if let Some(current) = frontend.interface.display_refresh_rate(data) {
+				let _ = radio_refresh_rate.set_value(&mut frontend.layout.common(), &format!("{current}"));
+			}
+			radio_refresh_rate.on_value_changed({
+				let tasks = tasks.clone();
+				Box::new(move |_common, event| {
+					if let Some(value) = &event.value
+						&& let Ok(rate) = value.trim().parse::<f32>()
+					{
+						tasks.push(Task::SetDisplayRefreshRate(rate));
+					}
+					Ok(())
+				})
+			});
+
+			let label = state.fetch_widget(&frontend.layout.state, "label_refresh_rate").ok();
+			(Some(radio_refresh_rate), label)
+		};
 
 		let config = frontend.interface.general_config(data);
 
@@ -368,6 +425,8 @@ impl SubtabGeneralSettings {
 
 		Ok(Self {
 			state,
+			radio_refresh_rate,
+			label_refresh_rate,
 			slider_keying_curve,
 			slider_keying_despill,
 			slider_keying_hue_range,
@@ -391,6 +450,28 @@ impl SubtabGeneralSettings {
 			.widget
 			.cast::<WidgetLabel>()?
 			.set_text(&mut frontend.layout.common(), Translation::from_raw_text(&text));
+		Ok(())
+	}
+
+	/// Follow the rate the runtime reports, e.g. after a fallback or a restart.
+	fn update_refresh_rate<T>(&mut self, frontend: &mut Frontend<T>, data: &mut T) -> anyhow::Result<()> {
+		let current = frontend.interface.display_refresh_rate(data);
+		if let (Some(radio), Some(current)) = (&self.radio_refresh_rate, current) {
+			let value = format!("{current}");
+			if radio.get_value().is_none_or(|shown| &*shown != value) {
+				let _ = radio.set_value(&mut frontend.layout.common(), &value);
+			}
+		}
+		if let Some(label) = &self.label_refresh_rate {
+			let text = match current {
+				Some(rate) => format!("{rate:.0} Hz"),
+				None => "–".to_owned(),
+			};
+			label
+				.widget
+				.cast::<WidgetLabel>()?
+				.set_text(&mut frontend.layout.common(), Translation::from_raw_text(&text));
+		}
 		Ok(())
 	}
 
@@ -761,9 +842,11 @@ impl SubtabProcessList {
 		match result {
 			Ok(()) => tasks.push(Task::ProcessListRefresh),
 			Err(e) => {
-				frontend.tasks.push(FrontendTask::PushToast(Translation::from_raw_text_string(format!(
-					"Failed to terminate client {client_id}: {e}"
-				))));
+				frontend
+					.tasks
+					.push(FrontendTask::PushToast(Translation::from_raw_text_string(format!(
+						"Failed to terminate client {client_id}: {e}"
+					))));
 			}
 		}
 		Ok(())
@@ -820,11 +903,23 @@ impl<T> TabMonado<T> {
 		frontend.interface.monado_brightness_set(data, brightness);
 	}
 
+	fn set_display_refresh_rate(&mut self, frontend: &mut Frontend<T>, data: &mut T, rate: f32) {
+		frontend.interface.display_refresh_rate_set(data, rate);
+		frontend
+			.interface
+			.config_changed(data, ConfigChangeKind::DisplayRefreshRate);
+		if let Subtab::GeneralSettings(tab) = &mut self.subtab {
+			let _ = tab.update_refresh_rate(frontend, data);
+		}
+	}
+
 	fn set_ipd(&mut self, frontend: &mut Frontend<T>, data: &mut T, mm: f32) {
 		if let Err(e) = frontend.interface.ipd_set(data, mm) {
-			frontend.tasks.push(FrontendTask::PushToast(Translation::from_raw_text_string(format!(
-				"IPD: {e}"
-			))));
+			frontend
+				.tasks
+				.push(FrontendTask::PushToast(Translation::from_raw_text_string(format!(
+					"IPD: {e}"
+				))));
 		}
 	}
 }

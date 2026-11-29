@@ -133,6 +133,7 @@ pub fn load_general_config() -> GeneralConfig {
 
 #[derive(Serialize)]
 pub struct AutoSettings {
+    pub display_refresh_rate_hz: Option<f32>,
     pub ui_animation_speed: f32,
     pub ui_round_multiplier: f32,
     pub ui_gradient_intensity: f32,
@@ -213,6 +214,7 @@ fn get_settings_path() -> PathBuf {
 
 pub fn save_settings(config: &GeneralConfig) -> anyhow::Result<()> {
     let conf = AutoSettings {
+        display_refresh_rate_hz: config.display_refresh_rate_hz,
         ui_animation_speed: config.ui_animation_speed,
         ui_round_multiplier: config.ui_round_multiplier,
         ui_gradient_intensity: config.ui_gradient_intensity,

@@ -39,6 +39,20 @@ use crate::{
     subsystem::{dbus::DbusConnector, input::HidWrapper},
 };
 
+/// The panel refresh rates the runtime offers, and the one the menu picked.
+#[derive(Default)]
+pub struct DisplayRefreshState {
+    /// Supported rates in Hz, ascending; empty when the runtime has no
+    /// XR_FB_display_refresh_rate.
+    pub supported: Vec<f32>,
+    /// The rate the runtime last reported.
+    pub current: Option<f32>,
+    /// The rate the render thread still has to request.
+    pub pending: Option<f32>,
+    /// Whether the runtime has XR_FB_display_refresh_rate.
+    pub available: bool,
+}
+
 pub struct AppState {
     pub session: AppSession,
     pub tasks: TaskContainer,
@@ -67,6 +81,7 @@ pub struct AppState {
     pub stage_space_dirty: bool,
     pub floor_calibration: crate::floor_estimate::FloorCalibration,
     pub anchor_grabbed: bool,
+    pub display_refresh: DisplayRefreshState,
 
     pub wgui_globals: WguiGlobals,
     pub wgui_theme: Rc<WguiTheme>,
@@ -230,6 +245,7 @@ impl AppState {
                 session.config.floor_calibration_on_start,
             ),
             anchor_grabbed: false,
+            display_refresh: DisplayRefreshState::default(),
             wgui_theme: Rc::new(theme),
             wgui_globals: params.wgui_globals,
             executor,

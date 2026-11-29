@@ -168,6 +168,18 @@ pub trait DashInterface<T> {
 	/// Move the headset's lenses to this interpupillary distance, in millimetres.
 	/// Asynchronous: `hmd_stats().ipd` reports the position once the motor stops.
 	fn ipd_set(&mut self, data: &mut T, mm: f32) -> anyhow::Result<()>;
+	/// The panel refresh rates the runtime offers, in Hz, ascending. Empty when
+	/// the runtime has no XR_FB_display_refresh_rate.
+	fn display_refresh_rates(&mut self, _data: &mut T) -> Vec<f32> {
+		Vec::new()
+	}
+	/// The display refresh rate currently applied, in Hz.
+	fn display_refresh_rate(&mut self, _data: &mut T) -> Option<f32> {
+		None
+	}
+	/// Ask the runtime for another display refresh rate. Applied by the render
+	/// thread, so the menu keeps showing the current rate until it takes effect.
+	fn display_refresh_rate_set(&mut self, _data: &mut T, _rate_hz: f32) {}
 	/// The cached Wi-Fi and Bluetooth state (refreshed in the background).
 	fn connections_state(&mut self, data: &mut T) -> ConnectionsState;
 	/// Post a Wi-Fi or Bluetooth command to the background worker.
@@ -197,6 +209,8 @@ pub enum ConfigChangeKind {
 	CameraBackground,
 	/// Frame Shell's external-network block changed: apply or remove the system-wide firewall rule
 	NetworkPrivacy,
+	/// The panel refresh rate was picked in the Monado tab: apply and save it
+	DisplayRefreshRate,
 	/// Marks the config for saving but doesn't notify any components
 	#[default]
 	Other,

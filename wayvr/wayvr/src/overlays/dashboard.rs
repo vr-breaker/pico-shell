@@ -635,6 +635,13 @@ impl DashInterface<AppState> for DashInterfaceLive {
                     "roomview off"
                 });
             }
+            ConfigChangeKind::DisplayRefreshRate => {
+                // Save before the mode changes, so the choice survives a crash or
+                // a session restart.
+                if let Err(error) = crate::config::save_settings(&data.session.config) {
+                    log::error!("Could not save the display refresh rate: {error:?}");
+                }
+            }
             ConfigChangeKind::NetworkPrivacy => {
                 // Persist the intent before the rule changes, so a crash or a
                 // restart cannot silently restore the previous network state.
@@ -756,6 +763,24 @@ impl DashInterface<AppState> for DashInterfaceLive {
         crate::backend::ipd::set(mm)
     }
 
+    fn display_refresh_rates(&mut self, app: &mut AppState) -> Vec<f32> {
+        app.display_refresh.supported.clone()
+    }
+
+    fn display_refresh_rate(&mut self, app: &mut AppState) -> Option<f32> {
+        app.display_refresh.current
+    }
+
+    fn display_refresh_rate_set(&mut self, app: &mut AppState, rate_hz: f32) {
+        if !app.display_refresh.available {
+            return;
+        }
+        // The render thread applies it through XR_FB_display_refresh_rate.
+        app.display_refresh.pending = Some(rate_hz);
+        app.session.config.display_refresh_rate_hz = Some(rate_hz);
+        app.session.config_dirty = true;
+    }
+
     fn connections_state(&mut self, _app: &mut AppState) -> ConnectionsState {
         crate::backend::network::state()
     }
@@ -871,7 +896,12 @@ impl DashInterface<AppState> for DashInterfaceLive {
         anyhow::bail!("Not supported in this build.")
     }
     #[cfg(not(feature = "openxr"))]
-    fn monado_client_terminate(&mut self, _: &mut AppState, _: i64, _kill: bool) -> anyhow::Result<()> {
+    fn monado_client_terminate(
+        &mut self,
+        _: &mut AppState,
+        _: i64,
+        _kill: bool,
+    ) -> anyhow::Result<()> {
         anyhow::bail!("Not supported in this build.")
     }
     #[cfg(not(feature = "openxr"))]

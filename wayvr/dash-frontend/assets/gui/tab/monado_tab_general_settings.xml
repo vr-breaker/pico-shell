@@ -7,6 +7,11 @@
     </div>
   </template>
 
+  <!-- text, value -->
+  <template name="RefreshRateOption">
+    <RadioBox text="${text}" value="${value}" />
+  </template>
+
   <!-- title, id -->
   <template name="CKSlider">
     <div gap="8" flex_direction="column" width="100%">
@@ -41,6 +46,13 @@
           <label id="label_ipd" text="–" weight="bold" />
         </div>
         <Slider id="slider_ipd" width="300" height="24" min_value="62" max_value="72" step="0.1" value="63.5" />
+
+        <label id="label_refresh_rate_title" text="Display refresh rate" />
+        <div flex_direction="row" gap="16" align_items="center">
+          <RadioGroup id="radio_refresh_rate" flex_direction="row" gap="16" />
+          <label id="label_refresh_rate" text="–" size="12" />
+        </div>
+        <label id="label_refresh_rate_hint" text="The panel switches immediately; the choice is kept for the next start." size="12" />
       </GroupBox>
 
       <!-- color keying -->
